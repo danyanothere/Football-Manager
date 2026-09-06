@@ -63,6 +63,23 @@ function valueOf(p: Omit<GeneratedPlayer, 'market_value'>): number {
   return Math.round(key * key * 120 * youth);
 }
 
+// Один случайный свободный агент (для трансферного рынка)
+export function generateFreeAgent(): GeneratedPlayer {
+  const positions: PositionType[] = ['GK', 'DEF', 'DEF', 'MID', 'MID', 'FWD'];
+  const position = pick(positions);
+  const slotByPos: Record<PositionType, SlotCode> = { GK: 'GK', DEF: 'CB', MID: 'CM', FWD: 'ST' };
+  const s = statsFor(position);
+  const partial = {
+    first_name: pick(FIRST), last_name: pick(LAST),
+    age: rnd(17, 34), position, preferred_slot: slotByPos[position], ...s,
+  };
+  return { ...partial, market_value: valueOf(partial) };
+}
+
+export function generateFreeAgents(count: number): GeneratedPlayer[] {
+  return Array.from({ length: count }, () => generateFreeAgent());
+}
+
 export function generateSquad(): GeneratedPlayer[] {
   const players: GeneratedPlayer[] = [];
   for (const line of SQUAD_PLAN) {
