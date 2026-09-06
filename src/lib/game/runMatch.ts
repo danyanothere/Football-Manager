@@ -134,15 +134,24 @@ async function buildLineupSnapshot(
   home: { starters: { name: string; slot: string | null; position: string }[] },
   away: { starters: { name: string; slot: string | null; position: string }[] }
 ) {
-  const { data: tacticsRows } = await admin
-    .from('tactics').select('club_id, formation_id').in('club_id', [homeId, awayId]);
+  type TacticRow = { club_id: string; formation_id: string; custom_positions?: Record<string, { x: number; y: number }> };
+  let tacticsRows: TacticRow[] | null = null;
+  const withCustom = await admin.from('tactics').select('club_id, formation_id, custom_positions').in('club_id', [homeId, awayId]);
+  if (withCustom.error) {
+    const withoutCustom = await admin.from('tactics').select('club_id, formation_id').in('club_id', [homeId, awayId]);
+    tacticsRows = (withoutCustom.data ?? []) as TacticRow[];
+  } else {
+    tacticsRows = (withCustom.data ?? []) as TacticRow[];
+  }
   const formIdByClub = new Map((tacticsRows ?? []).map((t) => [t.club_id, t.formation_id]));
+  const customByClub = new Map((tacticsRows ?? []).map((t) => [t.club_id, (t.custom_positions ?? {}) as Record<string, { x: number; y: number }>]));
   const { data: formations } = await admin.from('formations').select('id, slots');
   const slotsByForm = new Map((formations ?? []).map((f) => [f.id, f.slots as { slot: string; x: number; y: number }[]]));
 
   const positioned = (clubId: string, starters: { name: string; slot: string | null; position: string }[]) => {
     const slots = slotsByForm.get(formIdByClub.get(clubId) ?? '4-4-2') ?? [];
-    const coordBySlot = new Map(slots.map((s) => [s.slot, { x: s.x, y: s.y }]));
+    const custom = customByClub.get(clubId) ?? {};
+    const coordBySlot = new Map(slots.map((s) => [s.slot, custom[s.slot] ?? { x: s.x, y: s.y }]));
     const usedSlots = new Set<string>();
     return starters.map((p, i) => {
       let c = p.slot ? coordBySlot.get(p.slot) : undefined;

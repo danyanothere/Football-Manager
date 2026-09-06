@@ -44,6 +44,7 @@ export default function TacticsBoard({
     defensive_line: number;
     tempo: number;
     aggression: number;
+    custom_positions?: Record<string, { x: number; y: number }>;
   };
   playersById: Record<string, Player>;
   statsById: Record<string, PlayerStats>;
@@ -54,6 +55,7 @@ export default function TacticsBoard({
   const [defLine, setDefLine] = useState(initial.defensive_line);
   const [tempo, setTempo] = useState(initial.tempo);
   const [aggr, setAggr] = useState(initial.aggression);
+  const [customPos, setCustomPos] = useState<Record<string, { x: number; y: number }>>(initial.custom_positions ?? {});
   const [pending, start] = useTransition();
   const [saved, setSaved] = useState(false);
 
@@ -70,9 +72,10 @@ export default function TacticsBoard({
       const p = idx >= 0 ? pool[idx] : undefined;
       if (p) used.add(p.player_id);
       const pid = p?.player_id;
+      const custom = customPos[s.slot];
       return {
         id: s.slot,
-        x: s.x, y: s.y,
+        x: custom?.x ?? s.x, y: custom?.y ?? s.y,
         label: p?.label ?? '',
         name: p?.name ?? '',
         color: clubPrimary,
@@ -80,9 +83,13 @@ export default function TacticsBoard({
         onClick: pid ? () => setSelectedId(pid) : undefined,
       };
     });
-  }, [formation, starters, clubPrimary, clubSecondary]);
+  }, [formation, starters, clubPrimary, clubSecondary, customPos]);
 
   const selectedPlayer = selectedId ? playersById[selectedId] : null;
+
+  function moveSlot(slot: string, x: number, y: number) {
+    setCustomPos((prev) => ({ ...prev, [slot]: { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 } }));
+  }
 
   function onSave() {
     const fd = new FormData();
@@ -91,6 +98,7 @@ export default function TacticsBoard({
     fd.set('defensive_line', String(defLine));
     fd.set('tempo', String(tempo));
     fd.set('aggression', String(aggr));
+    fd.set('custom_positions', JSON.stringify(customPos));
     start(async () => {
       await saveTactics(fd);
       setSaved(true);
@@ -110,8 +118,19 @@ export default function TacticsBoard({
 
       {/* Поле */}
       <div>
-        <Pitch players={positioned} />
-        <p className="text-xs text-[#8fb59d] mt-2 text-center">
+        <Pitch players={positioned} onMove={moveSlot} />
+        <div className="flex items-center justify-between mt-2 gap-2">
+          <p className="text-xs text-[#8fb59d]">
+            🖐️ Перетаскивай игроков по полю — своя расстановка.
+          </p>
+          {Object.keys(customPos).length > 0 && (
+            <button onClick={() => setCustomPos({})}
+              className="text-xs text-[#8fb59d] hover:text-white border border-white/10 rounded-lg px-2 py-1 shrink-0">
+              Сбросить
+            </button>
+          )}
+        </div>
+        <p className="text-xs text-[#8fb59d] mt-1 text-center">
           Схема <b className="text-white">{formation.name}</b> · стиль{' '}
           <b className="text-white">{STYLES.find((s) => s.value === style)?.label}</b>.
           После перерыва команда меняется сторонами.

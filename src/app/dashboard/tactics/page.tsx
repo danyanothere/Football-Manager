@@ -41,6 +41,7 @@ export default async function TacticsPage() {
     defensive_line: tactics?.defensive_line ?? 50,
     tempo: tactics?.tempo ?? 50,
     aggression: tactics?.aggression ?? 50,
+    custom_positions: (tactics?.custom_positions ?? {}) as Record<string, { x: number; y: number }>,
   };
 
   // Полные данные игроков + статы для профиля по клику на поле

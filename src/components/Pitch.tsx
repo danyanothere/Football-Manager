@@ -1,6 +1,10 @@
+'use client';
+
 // Презентационный компонент поля сверху со всей разметкой.
 // Принимает игроков с координатами x,y в долях (0..1) для домашней команды,
 // атакующей ВПРАВО. Можно отзеркалить (mirror) для смены сторон/гостей.
+// Если передан onMove — игроков можно перетаскивать по полю.
+import { useRef } from 'react';
 
 type PitchPlayer = {
   id: string;
@@ -27,15 +31,53 @@ export default function Pitch({
   mirror = false,
   ball,
   animate = false,
+  onMove,
 }: {
   players: PitchPlayer[];
   mirror?: boolean;
   ball?: { x: number; y: number }; // позиция мяча в долях поля 0..1
   animate?: boolean; // плавные переходы (для повтора матча)
+  onMove?: (id: string, x: number, y: number) => void; // перетаскивание
 }) {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const dragId = useRef<string | null>(null);
+  const moved = useRef(false);
+
+  // Перевод координат указателя в доли поля
+  function toFraction(clientX: number, clientY: number) {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return null;
+    const pt = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
+    let fx = (pt.x - MX) / (W - 2 * MX);
+    let fy = (pt.y - MY) / (H - 2 * MY);
+    fx = Math.max(0.02, Math.min(0.98, fx));
+    fy = Math.max(0.03, Math.min(0.97, fy));
+    if (mirror) fx = 1 - fx;
+    return { x: fx, y: fy };
+  }
+
+  function onPointerDown(e: React.PointerEvent, id: string) {
+    if (!onMove) return;
+    e.preventDefault();
+    dragId.current = id;
+    moved.current = false;
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+  }
+  function onPointerMove(e: React.PointerEvent) {
+    if (!onMove || !dragId.current) return;
+    moved.current = true;
+    const f = toFraction(e.clientX, e.clientY);
+    if (f) onMove(dragId.current, f.x, f.y);
+  }
+  function onPointerUp() { dragId.current = null; }
+
   return (
-    <svg viewBox="0 0 1050 680" xmlns="http://www.w3.org/2000/svg"
+    <svg ref={svgRef} viewBox="0 0 1050 680" xmlns="http://www.w3.org/2000/svg"
       className="w-full h-auto rounded-xl shadow-2xl"
+      style={{ touchAction: onMove ? 'none' : undefined }}
+      onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={onPointerUp}
       role="img" aria-label="Тактическая доска — поле сверху">
       <defs>
         <pattern id="pitchStripes" width="105" height="680" patternUnits="userSpaceOnUse">
@@ -85,8 +127,9 @@ export default function Pitch({
           const cy = py(p.y);
           return (
             <g key={p.id}
-              style={{ cursor: p.onClick ? 'pointer' : 'default', transition: animate ? 'transform 0.6s ease' : undefined }}
-              onClick={p.onClick ? () => p.onClick!(p.id) : undefined}>
+              style={{ cursor: onMove ? 'grab' : p.onClick ? 'pointer' : 'default', transition: animate ? 'transform 0.6s ease' : undefined }}
+              onClick={p.onClick ? () => { if (!moved.current) p.onClick!(p.id); } : undefined}
+              onPointerDown={onMove ? (e) => onPointerDown(e, p.id) : undefined}>
               <circle cx={cx} cy={cy} r="16" fill={p.color} stroke="#0c140f" strokeWidth="2"
                 style={{ transition: animate ? 'cx 0.6s ease, cy 0.6s ease' : undefined }} />
               <text x={cx} y={cy + 5} fill={p.textColor}>{p.label}</text>
