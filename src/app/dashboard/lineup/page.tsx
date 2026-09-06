@@ -1,5 +1,4 @@
 import { redirect } from 'next/navigation';
-import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { overall, type Player } from '@/lib/game/types';
 import LineupEditor from '@/components/LineupEditor';
@@ -27,28 +26,11 @@ export default async function LineupPage({ searchParams }: { searchParams: Promi
   const bench = all.filter((p) => !p.is_starter).sort((a, b) => b.ovr - a.ovr);
 
   return (
-    <main className="min-h-screen bg-[#0a110c] text-[#e7f0ea]">
-      <header className="border-b border-white/10 bg-[#0d160f]">
-        <div className="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg grid place-items-center font-bold" style={{ background: club.primary_color, color: club.secondary_color }}>{club.short_name}</div>
-            <h1 className="text-lg font-bold">{club.name}</h1>
-          </div>
-          <nav className="flex flex-wrap gap-1 text-sm justify-end">
-            <Link href="/dashboard" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Состав</Link>
-            <Link href="/dashboard/lineup" className="px-3 py-1.5 rounded-lg bg-white/10 text-white">Расстановка</Link>
-            <Link href="/dashboard/tactics" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Тактика</Link>
-            <Link href="/dashboard/match" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Матч</Link>
-          </nav>
-        </div>
-      </header>
-
-      <div className="max-w-4xl mx-auto px-4 py-6">
-        <h2 className="text-sm uppercase tracking-wider text-[#8fb59d] mb-1">Расстановка состава</h2>
-        <p className="text-xs text-[#8fb59d] mb-4">Выбери игрока из основы и запасного — они поменяются местами.</p>
-        {error && <div className="mb-4 rounded-lg bg-red-500/15 border border-red-500/30 px-3 py-2 text-sm text-red-200">{error}</div>}
-        <LineupEditor starters={starters} bench={bench} />
-      </div>
-    </main>
+    <div className="max-w-4xl mx-auto px-4 md:px-8 py-6 md:py-8">
+      <h1 className="font-display text-3xl font-semibold mb-1">Расстановка</h1>
+      <p className="text-sm text-[var(--muted)] mb-5">Выбери игрока из основы и запасного — они поменяются местами.</p>
+      {error && <div className="mb-4 rounded-xl bg-red-500/15 border border-red-500/30 px-4 py-3 text-sm text-red-200">{error}</div>}
+      <LineupEditor starters={starters} bench={bench} />
+    </div>
   );
 }

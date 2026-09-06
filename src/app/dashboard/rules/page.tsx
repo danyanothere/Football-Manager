@@ -1,5 +1,4 @@
 import { redirect } from 'next/navigation';
-import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import RulesEditor from '@/components/RulesEditor';
 import { deleteRule, toggleRule } from './actions';
@@ -45,26 +44,9 @@ export default async function RulesPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#0a110c] text-[#e7f0ea]">
-      <header className="border-b border-white/10 bg-[#0d160f]">
-        <div className="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg grid place-items-center font-bold" style={{ background: club.primary_color, color: club.secondary_color }}>{club.short_name}</div>
-            <h1 className="text-lg font-bold">{club.name}</h1>
-          </div>
-          <nav className="flex flex-wrap gap-1 text-sm justify-end">
-            <Link href="/dashboard" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Состав</Link>
-            <Link href="/dashboard/tactics" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Тактика</Link>
-            <Link href="/dashboard/rules" className="px-3 py-1.5 rounded-lg bg-white/10 text-white">Замены</Link>
-            <Link href="/dashboard/market" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Рынок</Link>
-            <Link href="/dashboard/training" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Тренировки</Link>
-            <Link href="/dashboard/match" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Матч</Link>
-            <Link href="/dashboard/table" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Таблица</Link>
-          </nav>
-        </div>
-      </header>
-
-      <div className="max-w-4xl mx-auto px-4 py-6 grid lg:grid-cols-[1.2fr_1fr] gap-6">
+    <div className="max-w-5xl mx-auto px-4 md:px-8 py-6 md:py-8">
+      <h1 className="font-display text-3xl font-semibold mb-5">Замены</h1>
+      <div className="grid lg:grid-cols-[1.2fr_1fr] gap-6">
         {/* Список правил */}
         <div>
           <h2 className="text-sm uppercase tracking-wider text-[#8fb59d] mb-1">Правила замен</h2>
@@ -108,6 +90,6 @@ export default async function RulesPage() {
         {/* Редактор */}
         <RulesEditor players={players} />
       </div>
-    </main>
+    </div>
   );
 }

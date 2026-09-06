@@ -46,15 +46,12 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
   );
 
   return (
-    <main className="min-h-screen bg-[#0a110c] text-[#e7f0ea]">
-      <header className="border-b border-white/10 bg-[#0d160f]">
-        <div className="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between">
-          <Link href="/dashboard" className="text-sm text-[#8fb59d] hover:text-white">← В кабинет</Link>
-          <span className="text-xs uppercase tracking-wider text-[#8fb59d]">Матч завершён</span>
-        </div>
-      </header>
-
-      <div className="max-w-2xl mx-auto px-4 py-6">
+    <div className="max-w-2xl mx-auto px-4 md:px-8 py-6 md:py-8">
+      <div className="flex items-center justify-between mb-4">
+        <Link href="/dashboard/match" className="text-sm text-[var(--muted)] hover:text-[var(--text)]">← К матчам</Link>
+        <span className="text-xs uppercase tracking-wider text-[var(--muted)]">Матч завершён</span>
+      </div>
+      <div>
         {/* Повтор матча с анимацией (если есть снимок) */}
         {lineups ? (
           <div className="mb-6">
@@ -145,10 +142,10 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
         </>}
 
         <div className="mt-6 flex gap-3">
-          <Link href="/dashboard" className="flex-1 text-center rounded-lg bg-[#12211a] border border-white/10 py-2.5 text-sm hover:border-emerald-500/40">Состав</Link>
-          <Link href="/dashboard/match" className="flex-1 text-center rounded-lg bg-emerald-500 text-[#07120b] font-semibold py-2.5 text-sm hover:bg-emerald-400">Сыграть ещё</Link>
+          <Link href="/dashboard/table" className="flex-1 text-center rounded-xl bg-[var(--bg-card)] border border-[var(--line)] py-2.5 text-sm hover:border-[var(--accent)]/40">Таблица</Link>
+          <Link href="/dashboard/match" className="flex-1 text-center rounded-xl bg-[var(--accent)] text-[#06100b] font-semibold py-2.5 text-sm hover:brightness-110">Сыграть ещё</Link>
         </div>
       </div>
-    </main>
+    </div>
   );
 }

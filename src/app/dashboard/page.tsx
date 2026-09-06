@@ -1,8 +1,6 @@
 import { redirect } from 'next/navigation';
-import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { createClub } from './actions';
-import { signOut } from '../login/actions';
 import { overall, type Player } from '@/lib/game/types';
 import SquadTable from '@/components/SquadTable';
 import ColorKitPicker from '@/components/ColorKitPicker';
@@ -27,31 +25,31 @@ export default async function Dashboard({
   // --- Нет клуба: форма создания ---
   if (!club) {
     return (
-      <main className="min-h-screen flex items-center justify-center bg-[#0a110c] text-[#e7f0ea] p-4">
+      <div className="min-h-screen flex items-center justify-center p-4">
         <div className="w-full max-w-md">
-          <h1 className="text-2xl font-bold mb-1">Создай свой клуб</h1>
-          <p className="text-sm text-[#8fb59d] mb-6">Мы сгенерируем стартовый состав из 18 игроков.</p>
+          <h1 className="font-display text-3xl font-semibold mb-1">Создай свой клуб</h1>
+          <p className="text-sm text-[var(--muted)] mb-6">Сгенерируем стартовый состав из 18 игроков.</p>
           {error && (
-            <div className="mb-4 rounded-lg bg-red-500/15 border border-red-500/30 px-3 py-2 text-sm text-red-200">
+            <div className="mb-4 rounded-xl bg-red-500/15 border border-red-500/30 px-4 py-3 text-sm text-red-200">
               Ошибка: {error}
             </div>
           )}
-          <form action={createClub} className="space-y-3 bg-[#12211a] border border-white/10 rounded-xl p-5">
+          <form action={createClub} className="space-y-4 bg-[var(--bg-card)] border border-[var(--line)] rounded-2xl p-5">
             <div>
-              <label className="block text-xs text-[#8fb59d] mb-1">Название клуба</label>
-              <input name="name" required className="w-full rounded-lg bg-[#0d160f] border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500" placeholder="Реал Двор" />
+              <label className="block text-[11px] uppercase tracking-wider text-[var(--muted)] mb-1.5">Название клуба</label>
+              <input name="name" required className="w-full rounded-xl bg-[var(--bg)] border border-[var(--line)] px-4 py-2.5 text-sm outline-none focus:border-[var(--accent)]" placeholder="Реал Двор" />
             </div>
             <div>
-              <label className="block text-xs text-[#8fb59d] mb-1">Аббревиатура (до 4 букв)</label>
-              <input name="short_name" required maxLength={4} className="w-full rounded-lg bg-[#0d160f] border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500 uppercase" placeholder="RD" />
+              <label className="block text-[11px] uppercase tracking-wider text-[var(--muted)] mb-1.5">Аббревиатура (до 4 букв)</label>
+              <input name="short_name" required maxLength={4} className="w-full rounded-xl bg-[var(--bg)] border border-[var(--line)] px-4 py-2.5 text-sm outline-none focus:border-[var(--accent)] uppercase" placeholder="RD" />
             </div>
             <ColorKitPicker />
-            <button className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07120b] font-semibold py-2.5 text-sm transition">
+            <button className="w-full rounded-xl bg-[var(--accent)] hover:brightness-110 text-[#06100b] font-semibold py-3 text-sm shadow-lg shadow-emerald-500/20">
               Основать клуб ⚽
             </button>
           </form>
         </div>
-      </main>
+      </div>
     );
   }
 
@@ -66,7 +64,6 @@ export default async function Dashboard({
   const order = { GK: 0, DEF: 1, MID: 2, FWD: 3 } as const;
   squad.sort((a, b) => order[a.position] - order[b.position] || overall(b) - overall(a));
 
-  // Статистика игроков (может отсутствовать — тогда в профиле нули)
   const { data: statsRows } = await supabase
     .from('player_stats')
     .select('*')
@@ -75,44 +72,14 @@ export default async function Dashboard({
   for (const r of statsRows ?? []) statsById[r.player_id] = r as PlayerStats;
 
   return (
-    <main className="min-h-screen bg-[#0a110c] text-[#e7f0ea]">
-      <header className="border-b border-white/10 bg-[#0d160f]">
-        <div className="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg grid place-items-center font-bold" style={{ background: club.primary_color, color: club.secondary_color }}>
-              {club.short_name}
-            </div>
-            <div>
-              <h1 className="text-lg font-bold leading-tight">{club.name}</h1>
-              <p className="text-xs text-[#8fb59d]">Бюджет: €{Number(club.budget).toLocaleString('ru-RU')}</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <nav className="flex flex-wrap gap-1 text-sm justify-end">
-              <Link href="/dashboard" className="px-3 py-1.5 rounded-lg bg-white/10 text-white">Состав</Link>
-              <Link href="/dashboard/lineup" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Расстановка</Link>
-              <Link href="/dashboard/tactics" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Тактика</Link>
-              <Link href="/dashboard/rules" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Замены</Link>
-              <Link href="/dashboard/market" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Рынок</Link>
-              <Link href="/dashboard/training" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Тренировки</Link>
-              <Link href="/dashboard/match" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Матч</Link>
-              <Link href="/dashboard/table" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Таблица</Link>
-            </nav>
-            <form action={signOut}>
-              <button className="text-xs text-[#8fb59d] hover:text-white border border-white/10 rounded-lg px-3 py-1.5">Выйти</button>
-            </form>
-          </div>
+    <div className="max-w-5xl mx-auto px-4 md:px-8 py-6 md:py-8">
+      <div className="flex items-end justify-between mb-5">
+        <div>
+          <h1 className="font-display text-3xl font-semibold">Состав</h1>
+          <p className="text-sm text-[var(--muted)]">{squad.length} игроков · нажми на игрока для профиля</p>
         </div>
-      </header>
-
-      <div className="max-w-4xl mx-auto px-4 py-6">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-sm uppercase tracking-wider text-[#8fb59d]">Состав · {squad.length} игроков</h2>
-          <span className="text-xs text-[#8fb59d]">Нажми на игрока — откроется профиль</span>
-        </div>
-
-        <SquadTable players={squad} statsById={statsById} />
       </div>
-    </main>
+      <SquadTable players={squad} statsById={statsById} />
+    </div>
   );
 }

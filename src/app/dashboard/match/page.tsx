@@ -29,27 +29,10 @@ export default async function MatchLobby() {
     .limit(6);
 
   return (
-    <main className="min-h-screen bg-[#0a110c] text-[#e7f0ea]">
-      <header className="border-b border-white/10 bg-[#0d160f]">
-        <div className="max-w-2xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg grid place-items-center font-bold" style={{ background: club.primary_color, color: club.secondary_color }}>{club.short_name}</div>
-            <h1 className="text-lg font-bold">{club.name}</h1>
-          </div>
-          <nav className="flex flex-wrap gap-1 text-sm justify-end">
-            <Link href="/dashboard" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Состав</Link>
-            <Link href="/dashboard/tactics" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Тактика</Link>
-            <Link href="/dashboard/rules" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Замены</Link>
-            <Link href="/dashboard/market" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Рынок</Link>
-            <Link href="/dashboard/training" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Тренировки</Link>
-            <Link href="/dashboard/match" className="px-3 py-1.5 rounded-lg bg-white/10 text-white">Матч</Link>
-            <Link href="/dashboard/table" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Таблица</Link>
-          </nav>
-        </div>
-      </header>
-
-      <div className="max-w-2xl mx-auto px-4 py-8">
-        <div className="text-center bg-gradient-to-b from-[#12211a] to-[#0d160f] border border-white/10 rounded-2xl p-8 mb-6">
+    <div className="max-w-2xl mx-auto px-4 md:px-8 py-6 md:py-8">
+      <h1 className="font-display text-3xl font-semibold mb-5">Матч</h1>
+      <div>
+        <div className="text-center bg-gradient-to-b from-[var(--bg-card)] to-[var(--bg-elev)] border border-[var(--line)] rounded-2xl p-8 mb-6">
           <div className="text-4xl mb-3">⚽</div>
           <h2 className="text-xl font-bold mb-1">Товарищеский матч</h2>
           <p className="text-sm text-[#8fb59d] mb-6">Твоя тактика и состав против клуба-соперника. Матч симулируется на сервере.</p>
@@ -110,6 +93,6 @@ export default async function MatchLobby() {
           </>
         )}
       </div>
-    </main>
+    </div>
   );
 }
