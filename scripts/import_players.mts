@@ -15,9 +15,10 @@
 import { createClient } from '@supabase/supabase-js';
 import { readFileSync } from 'node:fs';
 
-const [, , csvPath, limitArg] = process.argv;
-if (!csvPath) { console.error('Укажи путь к CSV: npx tsx scripts/import_players.mts <файл.csv> [лимит]'); process.exit(1); }
+const [, , csvPath, limitArg, offsetArg] = process.argv;
+if (!csvPath) { console.error('Укажи путь к CSV: npx tsx scripts/import_players.mts <файл.csv> [лимит] [смещение]'); process.exit(1); }
 const limit = limitArg ? Number(limitArg) : 500;
+const offset = offsetArg ? Number(offsetArg) : 0; // сколько верхних строк пропустить (уже залитых)
 
 // env из .env.local
 const env = Object.fromEntries(
@@ -61,8 +62,8 @@ function mapPosition(raw: string): 'GK' | 'DEF' | 'MID' | 'FWD' {
 }
 
 const text = readFileSync(csvPath, 'utf8');
-const rows = parseCSV(text).slice(0, limit);
-console.log(`Прочитано строк: ${rows.length}`);
+const rows = parseCSV(text).slice(offset, offset + limit);
+console.log(`Прочитано строк: ${rows.length} (пропущено сверху: ${offset})`);
 
 const players = rows.map((r) => {
   const name = (r.short_name || r.long_name || 'Unknown Player').trim();
