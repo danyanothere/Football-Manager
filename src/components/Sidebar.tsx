@@ -4,8 +4,9 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
-import { Users, ClipboardList, Target, Repeat, Coins, Dumbbell, Goal, Trophy, LogOut, Menu, X } from 'lucide-react';
+import { Users, ClipboardList, Target, Repeat, Coins, Dumbbell, Goal, Trophy, Wallet, ShieldCheck, LogOut, Menu, X } from 'lucide-react';
 import { signOut } from '@/app/login/actions';
+import { ClubBadge } from './ui';
 
 type Club = { name: string; short_name: string; primary_color: string; secondary_color: string; budget: number };
 
@@ -18,11 +19,13 @@ const NAV = [
   { href: '/dashboard/training', label: 'Тренировки', Icon: Dumbbell },
   { href: '/dashboard/match', label: 'Матч', Icon: Goal },
   { href: '/dashboard/table', label: 'Таблица', Icon: Trophy },
+  { href: '/dashboard/finance', label: 'Финансы', Icon: Wallet },
 ];
 
 const money = (n: number) => '€' + Number(n).toLocaleString('ru-RU');
 
-export default function Sidebar({ club }: { club: Club | null }) {
+export default function Sidebar({ club, isAdmin }: { club: Club | null; isAdmin?: boolean }) {
+  const nav_items = isAdmin ? [...NAV, { href: '/dashboard/admin', label: 'Админ', Icon: ShieldCheck }] : NAV;
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
 
@@ -40,20 +43,17 @@ export default function Sidebar({ club }: { club: Club | null }) {
 
   const clubCard = club && (
     <div className="mx-3 mb-3 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border)] p-3 flex items-center gap-3">
-      <div className="w-10 h-10 rounded-[var(--radius-sm)] grid place-items-center font-bold text-sm shrink-0"
-        style={{ background: club.primary_color, color: club.secondary_color }}>
-        {club.short_name}
-      </div>
+      <ClubBadge short={club.short_name} primary={club.primary_color} secondary={club.secondary_color} size={40} />
       <div className="min-w-0">
         <div className="font-semibold text-sm leading-tight truncate">{club.name}</div>
-        <div className="text-xs text-[var(--accent)] tabular mt-0.5">{money(club.budget)}</div>
+        <Link href="/dashboard/finance" className="text-xs text-[var(--accent)] tabular mt-0.5 hover:underline inline-block">{money(club.budget)}</Link>
       </div>
     </div>
   );
 
   const nav = (
     <nav className="flex-1 px-3 space-y-0.5 overflow-y-auto">
-      {NAV.map((n) => {
+      {nav_items.map((n) => {
         const active = isActive(n.href, n.exact);
         return (
           <Link key={n.href} href={n.href} onClick={() => setOpen(false)}

@@ -2,18 +2,6 @@
 
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
-import type { PositionType } from '@/lib/game/types';
-
-// Какая роль (GK/DEF/MID/FWD) нужна для каждого слота схемы —
-// чтобы при смене схемы расставить игроков по подходящим позициям.
-const SLOT_POSITION: Record<string, PositionType> = {
-  GK: 'GK',
-  LB: 'DEF', LCB: 'DEF', CB: 'DEF', RCB: 'DEF', RB: 'DEF', LWB: 'DEF', RWB: 'DEF',
-  CDM: 'MID', LCM: 'MID', CM: 'MID', RCM: 'MID', CAM: 'MID', LM: 'MID', RM: 'MID',
-  LW: 'FWD', RW: 'FWD', LST: 'FWD', ST: 'FWD', RST: 'FWD', CF: 'FWD',
-};
-
-type FormationSlot = { slot: string; x: number; y: number; pos?: PositionType };
 
 export async function saveTactics(formData: FormData) {
   const supabase = await createClient();
@@ -47,38 +35,9 @@ export async function saveTactics(formData: FormData) {
     await supabase.from('tactics').upsert(base, { onConflict: 'club_id' });
   }
 
-  // При смене схемы — переназначаем слоты основе по позициям
-  if (formationChanged) {
-    const { data: formation } = await supabase
-      .from('formations').select('slots').eq('id', formationId).single();
-    const { data: players } = await supabase
-      .from('players').select('id, position').eq('club_id', club.id);
-    const { data: lineup } = await supabase
-      .from('lineup_slots').select('id, player_id, is_starter').eq('club_id', club.id);
-
-    if (formation && players && lineup) {
-      const posById = new Map(players.map((p) => [p.id, p.position as PositionType]));
-      const slots = (formation.slots as FormationSlot[]);
-      const starters = lineup.filter((l) => l.is_starter);
-      const usedPlayer = new Set<string>();
-      const updates: { id: string; slot: string | null }[] = [];
-
-      // Для каждого слота новой схемы берём стартера подходящей позиции
-      for (const s of slots) {
-        const need = s.pos ?? SLOT_POSITION[s.slot];
-        const cand = starters.find(
-          (l) => !usedPlayer.has(l.player_id) && posById.get(l.player_id) === need
-        ) ?? starters.find((l) => !usedPlayer.has(l.player_id)); // запасной вариант
-        if (cand) {
-          usedPlayer.add(cand.player_id);
-          updates.push({ id: cand.id, slot: s.slot });
-        }
-      }
-      for (const u of updates) {
-        await supabase.from('lineup_slots').update({ slot: u.slot }).eq('id', u.id);
-      }
-    }
-  }
+  // Слоты основы переназначать не нужно: игроки расставляются на поле
+  // по своим позициям под выбранную схему (см. TacticsBoard / снимок матча).
+  void formationChanged;
 
   revalidatePath('/dashboard/tactics');
   return { ok: true };

@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { Repeat } from 'lucide-react';
 import RulesEditor from '@/components/RulesEditor';
 import { deleteRule, toggleRule } from './actions';
 
@@ -44,18 +45,20 @@ export default async function RulesPage() {
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-4 md:px-8 py-6 md:py-8">
-      <h1 className="font-display text-3xl font-semibold mb-5">Замены</h1>
-      <div className="grid lg:grid-cols-[1.2fr_1fr] gap-6">
+    <div className="app-content">
+      <h1 className="font-display text-3xl font-semibold mb-1">Автозамены</h1>
+      <p className="text-sm text-[var(--text-secondary)] mb-6">Движок применяет правила автоматически во время матча — следить не нужно.</p>
+      <div className="grid lg:grid-cols-[1.2fr_1fr] gap-8 items-start">
         {/* Список правил */}
         <div>
-          <h2 className="text-sm uppercase tracking-wider text-[#8fb59d] mb-1">Правила замен</h2>
-          <p className="text-xs text-[#8fb59d] mb-4">Движок применяет их автоматически по ходу матча — тебе не нужно следить.</p>
+          <h3 className="mb-3">Мои правила</h3>
 
           {(!rules || rules.length === 0) ? (
-            <p className="text-sm text-[#8fb59d] bg-[#12211a] border border-white/10 rounded-xl p-4">
-              Пока нет правил. Добавь первое справа — например «если травма → выпустить запасного той же позиции».
-            </p>
+            <div className="flex flex-col items-center text-center py-14 px-6 rounded-[var(--radius-md)] border border-dashed border-[var(--border-strong)]">
+              <Repeat size={30} className="text-[var(--text-muted)] mb-3" />
+              <div className="font-semibold mb-1">Нет правил замен</div>
+              <p className="text-sm text-[var(--text-muted)] max-w-xs">Создай автоматические условия справа, и движок применит их во время матча.</p>
+            </div>
           ) : (
             <ul className="space-y-2">
               {rules.map((r) => {
@@ -88,7 +91,10 @@ export default async function RulesPage() {
         </div>
 
         {/* Редактор */}
-        <RulesEditor players={players} />
+        <div>
+          <h3 className="mb-3">Новое правило</h3>
+          <RulesEditor players={players} />
+        </div>
       </div>
     </div>
   );

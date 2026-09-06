@@ -93,6 +93,26 @@ export function Avatar({ name, position, size = 34 }: { name: string; position?:
   );
 }
 
+/* ---------- Эмблема клуба (щит) ---------- */
+export function ClubBadge({
+  short, primary, secondary, size = 40,
+}: { short: string; primary: string; secondary: string; size?: number }) {
+  return (
+    <span className="relative inline-grid place-items-center shrink-0 overflow-hidden"
+      style={{
+        width: size, height: size,
+        borderRadius: size * 0.28,
+        background: `linear-gradient(150deg, ${primary}, color-mix(in srgb, ${primary} 72%, #000))`,
+        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${secondary} 45%, transparent), 0 2px 6px rgba(0,0,0,.35)`,
+      }}>
+      {/* лёгкая диагональная полоса — «геральдика» */}
+      <span className="absolute inset-0 opacity-25"
+        style={{ background: `linear-gradient(120deg, transparent 46%, ${secondary} 46%, ${secondary} 56%, transparent 56%)` }} />
+      <span className="relative font-extrabold tabular" style={{ color: secondary, fontSize: size * 0.34, letterSpacing: '-0.02em' }}>{short}</span>
+    </span>
+  );
+}
+
 /* ---------- Идентичность игрока (аватар + имя + подпись) ---------- */
 export function PlayerIdentity({ name, sub, position }: { name: string; sub?: string; position?: PositionType }) {
   return (

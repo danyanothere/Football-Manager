@@ -1,5 +1,7 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { ensureLineup } from '@/lib/game/league';
 import TacticsBoard, { type Formation, type Starter } from '@/components/TacticsBoard';
 import type { PlayerStats } from '@/components/PlayerProfileModal';
 import type { Player, PositionType, TacticStyle } from '@/lib/game/types';
@@ -12,6 +14,8 @@ export default async function TacticsPage() {
   const { data: club } = await supabase
     .from('clubs').select('*').eq('owner_id', user.id).maybeSingle();
   if (!club) redirect('/dashboard');
+
+  await ensureLineup(createAdminClient(), club.id);
 
   const [{ data: formations }, { data: tactics }, { data: lineup }] = await Promise.all([
     supabase.from('formations').select('*').order('id'),

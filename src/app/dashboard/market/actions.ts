@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { applyTransaction } from '@/lib/game/finance';
 
 async function me() {
   const supabase = await createClient();
@@ -35,7 +36,7 @@ export async function buyPlayer(formData: FormData) {
   if ((count ?? 0) >= 25) redirect('/dashboard/market?error=' + encodeURIComponent('Состав переполнен (макс. 25)'));
 
   await admin.from('players').update({ club_id: club.id }).eq('id', playerId);
-  await admin.from('clubs').update({ budget: Number(club.budget) - price }).eq('id', club.id);
+  await applyTransaction(admin, club.id, -price, 'TRANSFER_BUY', `Покупка: ${player!.first_name} ${player!.last_name}`);
   // На скамейку
   const { data: bench } = await admin.from('lineup_slots').select('order_no').eq('club_id', club.id).eq('is_starter', false).order('order_no', { ascending: false }).limit(1);
   const nextOrder = (bench?.[0]?.order_no ?? -1) + 1;
@@ -60,7 +61,7 @@ export async function sellPlayer(formData: FormData) {
   const sale = Math.round(Number(player!.market_value) * 0.9); // 90% от стоимости
   await admin.from('lineup_slots').delete().eq('club_id', club.id).eq('player_id', playerId);
   await admin.from('players').update({ club_id: null }).eq('id', playerId);
-  await admin.from('clubs').update({ budget: Number(club.budget) + sale }).eq('id', club.id);
+  await applyTransaction(admin, club.id, sale, 'TRANSFER_SELL', `Продажа: ${player!.first_name} ${player!.last_name}`);
 
   revalidatePath('/dashboard/market');
   revalidatePath('/dashboard');

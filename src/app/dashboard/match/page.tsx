@@ -2,16 +2,21 @@ import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { playFriendly, startSeason } from './actions';
-import { PageHeader } from '@/components/ui';
+import { PageHeader, ClubBadge } from '@/components/ui';
+import { overall, type Player } from '@/lib/game/types';
 import { Swords, CalendarDays, ChevronRight } from 'lucide-react';
 
-function Crest({ short, primary, secondary, size = 56 }: { short: string; primary: string; secondary: string; size?: number }) {
-  return (
-    <div className="rounded-2xl grid place-items-center font-extrabold shrink-0"
-      style={{ width: size, height: size, fontSize: size * 0.32, background: primary, color: secondary }}>
-      {short}
-    </div>
-  );
+const Crest = ClubBadge;
+
+// Схема + средний OVR основы клуба
+async function teamMeta(supabase: Awaited<ReturnType<typeof createClient>>, clubId: string) {
+  const [{ data: tactics }, { data: lineup }] = await Promise.all([
+    supabase.from('tactics').select('formation_id').eq('club_id', clubId).maybeSingle(),
+    supabase.from('lineup_slots').select('players(*)').eq('club_id', clubId).eq('is_starter', true),
+  ]);
+  const starters = (lineup ?? []).map((l) => l.players as unknown as Player);
+  const ovr = starters.length ? Math.round(starters.reduce((s, p) => s + overall(p), 0) / starters.length) : null;
+  return { formation: tactics?.formation_id ?? null, ovr };
 }
 
 export default async function MatchLobby() {
@@ -29,12 +34,17 @@ export default async function MatchLobby() {
 
   const { data: upcoming } = await supabase
     .from('fixtures')
-    .select('id, scheduled_at, home:home_club_id(name, short_name, primary_color, secondary_color), away:away_club_id(name, short_name, primary_color, secondary_color)')
+    .select('id, scheduled_at, home:home_club_id(id, name, short_name, primary_color, secondary_color), away:away_club_id(id, name, short_name, primary_color, secondary_color)')
     .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
     .eq('status', 'scheduled').order('scheduled_at', { ascending: true }).limit(1);
 
   const next = upcoming?.[0];
-  const nextOpp = next ? ((next.home as unknown as { short_name: string }).short_name === club.short_name ? next.away : next.home) as unknown as { name: string; short_name: string; primary_color: string; secondary_color: string } : null;
+  const nextOpp = next ? ((next.home as unknown as { id: string }).id === club.id ? next.away : next.home) as unknown as { id: string; name: string; short_name: string; primary_color: string; secondary_color: string } : null;
+
+  const homeMeta = await teamMeta(supabase, club.id);
+  const oppMeta = nextOpp ? await teamMeta(supabase, nextOpp.id) : null;
+  const metaLine = (m: { formation: string | null; ovr: number | null }) =>
+    [m.formation, m.ovr != null ? `OVR ${m.ovr}` : null].filter(Boolean).join(' · ');
 
   return (
     <div className="app-content">
@@ -50,7 +60,10 @@ export default async function MatchLobby() {
         <div className="px-8 py-9 grid grid-cols-[1fr_auto_1fr] items-center gap-6">
           <div className="flex flex-col items-center gap-3 text-center">
             <Crest short={club.short_name} primary={club.primary_color} secondary={club.secondary_color} size={64} />
-            <div className="font-semibold">{club.name}</div>
+            <div>
+              <div className="font-semibold">{club.name}</div>
+              <div className="text-xs text-[var(--text-muted)] tabular mt-0.5">{metaLine(homeMeta) || '—'}</div>
+            </div>
           </div>
           <div className="text-center">
             <div className="stat-num text-3xl text-[var(--text-muted)] tracking-widest">VS</div>
@@ -59,11 +72,14 @@ export default async function MatchLobby() {
             {nextOpp ? (
               <>
                 <Crest short={nextOpp.short_name} primary={nextOpp.primary_color} secondary={nextOpp.secondary_color} size={64} />
-                <div className="font-semibold">{nextOpp.name}</div>
+                <div>
+                  <div className="font-semibold">{nextOpp.name}</div>
+                  {oppMeta && <div className="text-xs text-[var(--text-muted)] tabular mt-0.5">{metaLine(oppMeta) || '—'}</div>}
+                </div>
               </>
             ) : (
               <>
-                <div className="rounded-2xl grid place-items-center border border-dashed border-[var(--border-strong)] text-[var(--text-muted)]" style={{ width: 64, height: 64 }}>?</div>
+                <div className="grid place-items-center border border-dashed border-[var(--border-strong)] text-[var(--text-muted)]" style={{ width: 64, height: 64, borderRadius: 18 }}>?</div>
                 <div className="font-semibold text-[var(--text-secondary)]">Случайный соперник</div>
               </>
             )}

@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { getAdminUser } from '@/lib/game/finance';
 import Sidebar from '@/components/Sidebar';
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
@@ -13,9 +14,11 @@ export default async function DashboardLayout({ children }: { children: React.Re
     .eq('owner_id', user.id)
     .maybeSingle();
 
+  const isAdmin = !!(await getAdminUser());
+
   return (
     <div className="flex min-h-screen">
-      <Sidebar club={club ?? null} />
+      <Sidebar club={club ?? null} isAdmin={isAdmin} />
       <main className="flex-1 min-w-0">{children}</main>
     </div>
   );

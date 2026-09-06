@@ -3,6 +3,8 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { applyTransaction } from '@/lib/game/finance';
 import { trainCost } from '@/lib/game/training';
 
 const ATTRS = ['pace', 'shooting', 'passing', 'dribbling', 'defending', 'physical', 'goalkeeping'] as const;
@@ -32,7 +34,7 @@ export async function trainPlayer(formData: FormData) {
     [attr]: current + 1,
     market_value: Number(player.market_value) + Math.round(cost * 0.4), // растёт цена
   }).eq('id', playerId);
-  await supabase.from('clubs').update({ budget: Number(club.budget) - cost }).eq('id', club.id);
+  await applyTransaction(createAdminClient(), club.id, -cost, 'TRAINING', `Тренировка: ${player.first_name} ${player.last_name}`);
 
   revalidatePath('/dashboard/training');
 }

@@ -4,6 +4,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { simulateFixture } from '@/lib/game/runMatch';
+import { awardSeasonIfComplete } from '@/lib/game/league';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -40,6 +41,9 @@ export async function GET(req: NextRequest) {
       console.error('sim error', fx.id, e);
     }
   }
+
+  // Если сезон завершён — начислить призовые и закрыть его
+  try { await awardSeasonIfComplete(admin); } catch (e) { console.error('season award', e); }
 
   return NextResponse.json({ ok: true, played: played.length, details: played });
 }

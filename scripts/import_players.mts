@@ -14,6 +14,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { readFileSync } from 'node:fs';
+import { playerPrice } from '../src/lib/game/economy';
 
 const [, , csvPath, limitArg, offsetArg] = process.argv;
 if (!csvPath) { console.error('Укажи путь к CSV: npx tsx scripts/import_players.mts <файл.csv> [лимит] [смещение]'); process.exit(1); }
@@ -85,7 +86,7 @@ const players = rows.map((r) => {
     defending: clamp(num(r.defending, isGK ? 25 : ovr)),
     physical: clamp(num(r.physic || r.physical, ovr)),
     goalkeeping: clamp(isGK ? ovr : 10),
-    market_value: Math.max(50000, Math.round(num(r.value_eur, 200000))),
+    market_value: playerPrice(ovr, clamp(num(r.age, 24), 15, 45)),
   };
 });
 

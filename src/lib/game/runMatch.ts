@@ -3,6 +3,9 @@
 // и ручным матчем, и планировщиком (cron).
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { ensureLineup } from './league';
+import { applyTransaction } from './finance';
+import { MATCH_WIN_REWARD, MATCH_DRAW_REWARD, MATCH_LOSS_REWARD } from './economy';
 import { simulateMatch, type EngineTeam, type EnginePlayer, type SubRule, type MatchResult } from './engine';
 import type { PositionType, TacticStyle } from './types';
 
@@ -110,6 +113,17 @@ export async function persistResult(
     [row(homeId, result.homeScore, result.awayScore), row(awayId, result.awayScore, result.homeScore)],
     { onConflict: 'season_id,club_id' }
   );
+
+  // Денежные награды за матч — только клубам игроков (не ботам)
+  const { data: cl } = await admin.from('clubs').select('id, owner_id').in('id', [homeId, awayId]);
+  for (const c of cl ?? []) {
+    if (!c.owner_id) continue;
+    const gf = c.id === homeId ? result.homeScore : result.awayScore;
+    const ga = c.id === homeId ? result.awayScore : result.homeScore;
+    const reward = gf > ga ? MATCH_WIN_REWARD : gf === ga ? MATCH_DRAW_REWARD : MATCH_LOSS_REWARD;
+    const label = gf > ga ? 'Победа в матче' : gf === ga ? 'Ничья в матче' : 'Поражение в матче';
+    await applyTransaction(admin, c.id, reward, 'MATCH_REWARD', label);
+  }
 }
 
 // Симулировать одну запланированную фикстуру целиком
@@ -117,6 +131,8 @@ export async function simulateFixture(admin: Admin, fixture: {
   id: string; season_id: string; home_club_id: string; away_club_id: string; seed: number | null;
 }) {
   const seed = fixture.seed ?? Math.floor(Math.random() * 2_000_000_000);
+  await ensureLineup(admin, fixture.home_club_id);
+  await ensureLineup(admin, fixture.away_club_id);
   const home = await buildTeam(admin, fixture.home_club_id);
   const away = await buildTeam(admin, fixture.away_club_id);
   const result = simulateMatch(home, away, seed);
@@ -146,20 +162,26 @@ async function buildLineupSnapshot(
   const formIdByClub = new Map((tacticsRows ?? []).map((t) => [t.club_id, t.formation_id]));
   const customByClub = new Map((tacticsRows ?? []).map((t) => [t.club_id, (t.custom_positions ?? {}) as Record<string, { x: number; y: number }>]));
   const { data: formations } = await admin.from('formations').select('id, slots');
-  const slotsByForm = new Map((formations ?? []).map((f) => [f.id, f.slots as { slot: string; x: number; y: number }[]]));
+  const slotsByForm = new Map((formations ?? []).map((f) => [f.id, f.slots as { slot: string; x: number; y: number; pos?: PositionType }[]]));
 
+  // Раскладываем стартеров по слотам схемы ПО ПОЗИЦИИ (как на экране тактики)
+  const SLOT_POS: Record<string, PositionType> = {
+    GK:'GK', LB:'DEF',LCB:'DEF',CB:'DEF',RCB:'DEF',RB:'DEF',LWB:'DEF',RWB:'DEF',
+    CDM:'MID',LCM:'MID',CM:'MID',RCM:'MID',CAM:'MID',LM:'MID',RM:'MID',
+    LW:'FWD',RW:'FWD',LST:'FWD',ST:'FWD',RST:'FWD',CF:'FWD',
+  };
   const positioned = (clubId: string, starters: { name: string; slot: string | null; position: string }[]) => {
     const slots = slotsByForm.get(formIdByClub.get(clubId) ?? '4-4-2') ?? [];
     const custom = customByClub.get(clubId) ?? {};
-    const coordBySlot = new Map(slots.map((s) => [s.slot, custom[s.slot] ?? { x: s.x, y: s.y }]));
-    const usedSlots = new Set<string>();
-    return starters.map((p, i) => {
-      let c = p.slot ? coordBySlot.get(p.slot) : undefined;
-      if (!c) { // резерв: первая свободная координата схемы
-        const free = slots.find((s) => !usedSlots.has(s.slot));
-        if (free) { usedSlots.add(free.slot); c = { x: free.x, y: free.y }; }
-      } else usedSlots.add(p.slot!);
-      return { name: p.name.split(' ').slice(-1)[0], x: c?.x ?? 0.1 + (i % 5) * 0.15, y: c?.y ?? 0.5, position: p.position };
+    const used = new Set<number>();
+    return slots.map((s) => {
+      const need = s.pos ?? SLOT_POS[s.slot] ?? 'MID';
+      let idx = starters.findIndex((x, i) => !used.has(i) && x.position === need);
+      if (idx === -1) idx = starters.findIndex((_, i) => !used.has(i));
+      if (idx >= 0) used.add(idx);
+      const p = idx >= 0 ? starters[idx] : undefined;
+      const c = custom[s.slot] ?? { x: s.x, y: s.y };
+      return { name: (p?.name ?? '').split(' ').slice(-1)[0], x: c.x, y: c.y, position: (p?.position ?? need) as PositionType };
     });
   };
 

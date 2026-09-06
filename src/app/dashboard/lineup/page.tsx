@@ -1,5 +1,7 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { ensureLineup } from '@/lib/game/league';
 import { overall, type Player } from '@/lib/game/types';
 import LineupEditor from '@/components/LineupEditor';
 
@@ -10,6 +12,8 @@ export default async function LineupPage({ searchParams }: { searchParams: Promi
   if (!user) redirect('/login');
   const { data: club } = await supabase.from('clubs').select('*').eq('owner_id', user.id).maybeSingle();
   if (!club) redirect('/dashboard');
+
+  await ensureLineup(createAdminClient(), club.id);
 
   const { data: rows } = await supabase
     .from('lineup_slots')

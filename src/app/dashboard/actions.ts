@@ -5,6 +5,8 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { claimRealSquad } from '@/lib/game/league';
+import { applyTransaction } from '@/lib/game/finance';
+import { STARTING_BUDGET } from '@/lib/game/economy';
 
 // Создать клуб + набрать состав из НАСТОЯЩИХ игроков + тактика + расстановка.
 export async function createClub(formData: FormData) {
@@ -21,15 +23,16 @@ export async function createClub(formData: FormData) {
 
   const { data: club, error: clubErr } = await supabase
     .from('clubs')
-    .insert({ owner_id: user.id, name, short_name: short, primary_color: primary, secondary_color: secondary })
+    .insert({ owner_id: user.id, name, short_name: short, primary_color: primary, secondary_color: secondary, budget: 0 })
     .select()
     .single();
   if (clubErr || !club) redirect('/dashboard?error=' + encodeURIComponent(clubErr?.message ?? 'club'));
 
   await supabase.from('tactics').insert({ club_id: club.id, formation_id: '4-4-2', style: 'possession' });
 
-  // Состав из реальных свободных агентов (админ-клиент — меняет владельца игроков)
+  // Стартовый бюджет через ledger + состав из реальных свободных агентов
   const admin = createAdminClient();
+  await applyTransaction(admin, club.id, STARTING_BUDGET, 'STARTING_BUDGET', 'Стартовый бюджет');
   await claimRealSquad(admin, club.id);
 
   revalidatePath('/dashboard');

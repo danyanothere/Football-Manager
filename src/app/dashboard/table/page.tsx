@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
-import { PageHeader } from '@/components/ui';
+import { PageHeader, ClubBadge } from '@/components/ui';
 
 export default async function TablePage() {
   const supabase = await createClient();
@@ -63,7 +63,7 @@ export default async function TablePage() {
                     </td>
                     <td className="py-3 px-2.5 text-left">
                       <span className="inline-flex items-center gap-2.5">
-                        <span className="w-7 h-7 rounded-lg grid place-items-center text-[11px] font-bold shrink-0" style={{ background: c.primary_color, color: c.secondary_color }}>{c.short_name}</span>
+                        <ClubBadge short={c.short_name} primary={c.primary_color} secondary={c.secondary_color} size={28} />
                         <span className="font-medium">{c.name}</span>
                         {mine && <span className="text-[10px] text-[var(--accent)] font-semibold uppercase tracking-wide">вы</span>}
                       </span>

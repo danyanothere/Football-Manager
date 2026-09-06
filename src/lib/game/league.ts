@@ -1,14 +1,17 @@
 // Серверный модуль лиги: сезоны, клубы-боты, генерация расписания.
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { applyTransaction } from './finance';
+import { seasonPrize } from './economy';
 import type { PositionType } from './types';
 
 type Admin = ReturnType<typeof createAdminClient>;
 
-const STARTER_SLOTS = ['GK', 'D1', 'D2', 'D3', 'D4', 'M1', 'M2', 'M3', 'M4', 'F1', 'F2'];
+// Валидные коды из ENUM slot_code (иначе вставка в lineup_slots падает)
+const STARTER_SLOTS = ['GK', 'RB', 'RCB', 'LCB', 'LB', 'RM', 'RCM', 'LCM', 'LM', 'RST', 'LST'];
 const SLOT_POS: Record<string, PositionType> = {
-  GK: 'GK', D1: 'DEF', D2: 'DEF', D3: 'DEF', D4: 'DEF',
-  M1: 'MID', M2: 'MID', M3: 'MID', M4: 'MID', F1: 'FWD', F2: 'FWD',
+  GK: 'GK', RB: 'DEF', RCB: 'DEF', LCB: 'DEF', LB: 'DEF',
+  RM: 'MID', RCM: 'MID', LCM: 'MID', LM: 'MID', RST: 'FWD', LST: 'FWD',
 };
 
 // Набрать состав клуба из НАСТОЯЩИХ свободных агентов (из датасета).
@@ -47,13 +50,62 @@ export async function claimRealSquad(admin: Admin, clubId: string) {
   if (lineup.length) await admin.from('lineup_slots').insert(lineup);
 }
 
-// Гарантировать текущий сезон (создаёт лигу+сезон при отсутствии)
-export async function ensureSeason(admin: Admin): Promise<string> {
-  const { data: existing } = await admin.from('seasons').select('id').eq('is_current', true).maybeSingle();
-  if (existing) return existing.id;
-  const { data: league } = await admin.from('leagues').insert({ name: 'Лига менеджеров' }).select().single();
-  const { data: season } = await admin.from('seasons').insert({ league_id: league!.id, number: 1, is_current: true }).select().single();
-  return season!.id;
+// Гарантировать расстановку: если есть игроки, но нет основы — собрать XI + скамейку.
+export async function ensureLineup(admin: Admin, clubId: string) {
+  const { data: slots } = await admin.from('lineup_slots').select('id, is_starter').eq('club_id', clubId);
+  const starters = (slots ?? []).filter((s) => s.is_starter).length;
+  if (starters >= 11) return;
+
+  const { data: players } = await admin.from('players').select('id, position').eq('club_id', clubId);
+  if (!players || players.length === 0) return;
+
+  await admin.from('lineup_slots').delete().eq('club_id', clubId);
+  const used = new Set<string>();
+  const lineup: { club_id: string; player_id: string; slot: string | null; is_starter: boolean; order_no: number }[] = [];
+  for (const slot of STARTER_SLOTS) {
+    const need = SLOT_POS[slot];
+    const p = players.find((pl) => pl.position === need && !used.has(pl.id))
+      ?? players.find((pl) => !used.has(pl.id)); // запасной вариант, если позиции не хватает
+    if (p) { used.add(p.id); lineup.push({ club_id: clubId, player_id: p.id, slot, is_starter: true, order_no: 0 }); }
+  }
+  let bench = 0;
+  for (const p of players) if (!used.has(p.id)) lineup.push({ club_id: clubId, player_id: p.id, slot: null, is_starter: false, order_no: bench++ });
+  if (lineup.length) await admin.from('lineup_slots').insert(lineup);
+}
+
+// Гарантировать текущий сезон (создаёт лигу+сезон при отсутствии).
+// created=true, если сезон был только что создан (для выплаты спонсора).
+export async function ensureSeason(admin: Admin): Promise<{ id: string; created: boolean; number: number }> {
+  const { data: existing } = await admin.from('seasons').select('id, number').eq('is_current', true).maybeSingle();
+  if (existing) return { id: existing.id, created: false, number: existing.number };
+  // Номер следующего сезона
+  const { data: last } = await admin.from('seasons').select('number').order('number', { ascending: false }).limit(1).maybeSingle();
+  const number = (last?.number ?? 0) + 1;
+  let leagueId: string;
+  const { data: anyLeague } = await admin.from('leagues').select('id').limit(1).maybeSingle();
+  if (anyLeague) leagueId = anyLeague.id;
+  else { const { data: league } = await admin.from('leagues').insert({ name: 'Лига менеджеров' }).select().single(); leagueId = league!.id; }
+  const { data: season } = await admin.from('seasons').insert({ league_id: leagueId, number, is_current: true }).select().single();
+  return { id: season!.id, created: true, number };
+}
+
+// Если все матчи сезона сыграны — начислить призовые и закрыть сезон.
+export async function awardSeasonIfComplete(admin: Admin) {
+  const { data: season } = await admin.from('seasons').select('id, number').eq('is_current', true).maybeSingle();
+  if (!season) return;
+  const { count: scheduled } = await admin.from('fixtures').select('id', { count: 'exact', head: true }).eq('season_id', season.id).eq('status', 'scheduled');
+  const { count: finished } = await admin.from('fixtures').select('id', { count: 'exact', head: true }).eq('season_id', season.id).eq('status', 'finished');
+  if ((scheduled ?? 0) > 0 || (finished ?? 0) === 0) return; // сезон ещё идёт
+
+  const { data: rows } = await admin.from('season_clubs').select('*').eq('season_id', season.id);
+  const table = [...(rows ?? [])].sort((a, b) => b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf);
+  for (let i = 0; i < table.length; i++) {
+    const { data: club } = await admin.from('clubs').select('owner_id').eq('id', table[i].club_id).maybeSingle();
+    if (!club?.owner_id) continue; // призовые только клубам игроков
+    const prize = seasonPrize(i + 1);
+    await applyTransaction(admin, table[i].club_id, prize, 'SEASON_REWARD', `Призовые за ${i + 1} место (сезон ${season.number})`);
+  }
+  await admin.from('seasons').update({ is_current: false }).eq('id', season.id);
 }
 
 const BOT_NAMES = ['ФК Волки', 'Атлетико Сити', 'Динамо Порт', 'Реал Гавань', 'Спартак Юг', 'Барс Норд', 'Олимп Вест', 'Торпедо Ист'];
@@ -80,7 +132,7 @@ export async function createBotClub(admin: Admin, nameHint?: string): Promise<st
 export async function generateSchedule(admin: Admin, opts?: { minBots?: number; intervalMinutes?: number }) {
   const minBots = opts?.minBots ?? 4;
   const intervalMinutes = opts?.intervalMinutes ?? 10;
-  const seasonId = await ensureSeason(admin);
+  const seasonId = (await ensureSeason(admin)).id;
 
   // Добираем ботов до нужного количества клубов
   const { data: clubs } = await admin.from('clubs').select('id, is_bot');
