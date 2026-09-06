@@ -1,0 +1,100 @@
+// Презентационный компонент поля сверху со всей разметкой.
+// Принимает игроков с координатами x,y в долях (0..1) для домашней команды,
+// атакующей ВПРАВО. Можно отзеркалить (mirror) для смены сторон/гостей.
+
+type PitchPlayer = {
+  id: string;
+  x: number; // 0..1 вдоль поля (0 = свои ворота)
+  y: number; // 0..1 поперёк
+  label: string; // номер или инициалы
+  name?: string;
+  color: string;
+  textColor: string;
+  onClick?: (id: string) => void;
+};
+
+const W = 1050;
+const H = 680;
+const MX = 40; // поля отступа = толщина рамки
+const MY = 40;
+
+// Перевод доли поля в пиксели viewBox (с учётом рамки)
+function px(x: number) { return MX + x * (W - 2 * MX); }
+function py(y: number) { return MY + y * (H - 2 * MY); }
+
+export default function Pitch({
+  players,
+  mirror = false,
+}: {
+  players: PitchPlayer[];
+  mirror?: boolean;
+}) {
+  return (
+    <svg viewBox="0 0 1050 680" xmlns="http://www.w3.org/2000/svg"
+      className="w-full h-auto rounded-xl shadow-2xl"
+      role="img" aria-label="Тактическая доска — поле сверху">
+      <defs>
+        <pattern id="pitchStripes" width="105" height="680" patternUnits="userSpaceOnUse">
+          <rect width="105" height="680" fill="#2e7d47" />
+          <rect x="52.5" width="52.5" height="680" fill="#2a743f" />
+        </pattern>
+        <linearGradient id="pitchVign" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#000" stopOpacity="0.18" />
+          <stop offset="0.5" stopColor="#000" stopOpacity="0" />
+          <stop offset="1" stopColor="#000" stopOpacity="0.22" />
+        </linearGradient>
+      </defs>
+
+      <rect x="0" y="0" width="1050" height="680" fill="url(#pitchStripes)" />
+      <rect x="0" y="0" width="1050" height="680" fill="url(#pitchVign)" />
+
+      <g fill="none" stroke="rgba(255,255,255,0.92)" strokeWidth="3">
+        <rect x="40" y="40" width="970" height="600" />
+        <line x1="525" y1="40" x2="525" y2="640" />
+        <circle cx="525" cy="340" r="82" />
+        <circle cx="525" cy="340" r="4" fill="rgba(255,255,255,0.92)" stroke="none" />
+        {/* Левая штрафная/вратарская */}
+        <rect x="40" y="180" width="150" height="320" />
+        <rect x="40" y="255" width="55" height="170" />
+        <circle cx="150" cy="340" r="4" fill="rgba(255,255,255,0.92)" stroke="none" />
+        <path d="M 190 268 A 82 82 0 0 1 190 412" />
+        {/* Правая штрафная/вратарская */}
+        <rect x="860" y="180" width="150" height="320" />
+        <rect x="955" y="255" width="55" height="170" />
+        <circle cx="900" cy="340" r="4" fill="rgba(255,255,255,0.92)" stroke="none" />
+        <path d="M 860 268 A 82 82 0 0 0 860 412" />
+        {/* Угловые дуги */}
+        <path d="M 40 50 A 10 10 0 0 1 50 40" />
+        <path d="M 1000 40 A 10 10 0 0 1 1010 50" />
+        <path d="M 1010 630 A 10 10 0 0 1 1000 640" />
+        <path d="M 50 640 A 10 10 0 0 1 40 630" />
+        {/* Ворота */}
+        <rect x="22" y="300" width="18" height="80" />
+        <rect x="1010" y="300" width="18" height="80" />
+      </g>
+
+      {/* Игроки */}
+      <g fontFamily="system-ui, sans-serif" fontWeight="700" fontSize="15" textAnchor="middle">
+        {players.map((p) => {
+          const fx = mirror ? 1 - p.x : p.x;
+          const cx = px(fx);
+          const cy = py(p.y);
+          return (
+            <g key={p.id}
+              style={{ cursor: p.onClick ? 'pointer' : 'default' }}
+              onClick={p.onClick ? () => p.onClick!(p.id) : undefined}>
+              <circle cx={cx} cy={cy} r="16" fill={p.color} stroke="#0c140f" strokeWidth="2" />
+              <text x={cx} y={cy + 5} fill={p.textColor}>{p.label}</text>
+              {p.name && (
+                <text x={cx} y={cy + 32} fill="#fff" fontSize="12" fontWeight="600"
+                  style={{ paintOrder: 'stroke', stroke: '#0c140f', strokeWidth: 3 }}>
+                  {p.name}
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </g>
+    </svg>
+  );
+}
