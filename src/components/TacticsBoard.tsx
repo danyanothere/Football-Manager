@@ -57,6 +57,7 @@ export default function TacticsBoard({
   const [tempo, setTempo] = useState(initial.tempo);
   const [aggr, setAggr] = useState(initial.aggression);
   const [customPos, setCustomPos] = useState<Record<string, { x: number; y: number }>>(initial.custom_positions ?? {});
+  const [tab, setTab] = useState<'formation' | 'style' | 'instructions'>('formation');
   const [pending, start] = useTransition();
   const [saved, setSaved] = useState(false);
 
@@ -148,18 +149,27 @@ export default function TacticsBoard({
         </div>
       </div>
 
-      {/* ПРАВО: панели */}
-      <div className="space-y-5">
+      {/* ПРАВО: панели с вкладками */}
+      <div className="space-y-4">
+        <div className="flex gap-1 p-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] border border-[var(--border)]">
+          {([['formation', 'Схема', LayoutGrid], ['style', 'Стиль', Flame], ['instructions', 'Установки', SlidersHorizontal]] as const).map(([key, label, Icon]) => (
+            <button key={key} onClick={() => setTab(key)}
+              className={`flex-1 flex items-center justify-center gap-1.5 h-9 rounded-[7px] text-[13px] font-semibold transition ${
+                tab === key ? 'bg-[var(--surface-hover)] text-[var(--text-primary)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}>
+              <Icon size={15} className={tab === key ? 'text-[var(--accent)]' : ''} /> {label}
+            </button>
+          ))}
+        </div>
+
         {/* Схема */}
+        {tab === 'formation' && (
         <section className="card p-4">
           <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
-              <LayoutGrid size={16} className="text-[var(--text-secondary)]" />
-              <h3 className="text-[15px] font-semibold">Схема</h3>
-            </div>
+            <h3 className="text-[15px] font-semibold">Схема</h3>
             <span className="text-xs text-[var(--text-muted)] tabular">{formations.length} доступно</span>
           </div>
-          <div className="grid grid-cols-2 gap-2 max-h-[280px] overflow-y-auto pr-1">
+          <div className="grid grid-cols-2 gap-2 max-h-[360px] overflow-y-auto pr-1">
             {formations.map((f) => {
               const active = f.id === formationId;
               return (
@@ -177,10 +187,12 @@ export default function TacticsBoard({
             })}
           </div>
         </section>
+        )}
 
         {/* Стиль игры */}
+        {tab === 'style' && (
         <section className="card p-4">
-          <h3 className="eyebrow mb-3">Стиль игры</h3>
+          <h3 className="text-[15px] font-semibold mb-3">Стиль игры</h3>
           <div className="space-y-2">
             {STYLES.map((s) => {
               const active = s.value === style;
@@ -207,19 +219,19 @@ export default function TacticsBoard({
             })}
           </div>
         </section>
+        )}
 
         {/* Настройки */}
+        {tab === 'instructions' && (
         <section className="card p-4">
-          <div className="flex items-center gap-2 mb-4">
-            <SlidersHorizontal size={16} className="text-[var(--text-secondary)]" />
-            <h3 className="text-[15px] font-semibold">Установки команды</h3>
-          </div>
+          <h3 className="text-[15px] font-semibold mb-4">Установки команды</h3>
           <div className="space-y-5">
             <Slider label="Линия обороны" hint={['низкая', 'высокая']} value={defLine} onChange={setDefLine} />
             <Slider label="Темп" hint={['медленно', 'быстро']} value={tempo} onChange={setTempo} />
             <Slider label="Агрессия в отборе" hint={['мягко', 'жёстко']} value={aggr} onChange={setAggr} />
           </div>
         </section>
+        )}
 
         <button onClick={onSave} disabled={pending} className="btn btn-primary w-full">
           {pending ? 'Сохраняю…' : saved ? <><Check size={16} /> Сохранено</> : 'Сохранить тактику'}

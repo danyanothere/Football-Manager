@@ -1,63 +1,76 @@
 'use client';
 
 import { useState } from 'react';
+import { ArrowLeftRight } from 'lucide-react';
 import { swapPlayers } from '@/app/dashboard/lineup/actions';
+import { PositionBadge, Rating } from './ui';
+import type { PositionType } from '@/lib/game/types';
 
-type LP = { id: string; name: string; position: string; ovr: number; slot: string | null };
-
-const POS_COLOR: Record<string, string> = {
-  GK: 'bg-amber-500/20 text-amber-300', DEF: 'bg-sky-500/20 text-sky-300',
-  MID: 'bg-emerald-500/20 text-emerald-300', FWD: 'bg-rose-500/20 text-rose-300',
-};
+type LP = { id: string; name: string; position: PositionType; ovr: number; slot: string | null };
 
 export default function LineupEditor({ starters, bench }: { starters: LP[]; bench: LP[] }) {
   const [outId, setOutId] = useState<string | null>(null);
   const [inId, setInId] = useState<string | null>(null);
 
-  const Row = ({ p, selected, onClick, tag }: { p: LP; selected: boolean; onClick: () => void; tag?: string }) => (
+  const outP = starters.find((p) => p.id === outId) ?? null;
+  const inP = bench.find((p) => p.id === inId) ?? null;
+
+  const Row = ({ p, selected, onClick }: { p: LP; selected: boolean; onClick: () => void }) => (
     <button type="button" onClick={onClick}
-      className={`w-full flex items-center gap-2 rounded-lg px-3 py-2 text-sm border text-left transition ${
-        selected ? 'border-emerald-400 bg-emerald-500/15' : 'border-white/5 bg-[#12211a] hover:border-white/20'
-      }`}>
-      <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${POS_COLOR[p.position]}`}>{p.position}</span>
-      <span className="flex-1 truncate">{p.name}</span>
-      {tag && <span className="text-[10px] text-[#8fb59d]">{tag}</span>}
-      <span className="font-bold tabular-nums">{p.ovr}</span>
+      className={`w-full flex items-center gap-3 rounded-[var(--radius-sm)] px-3 py-2.5 text-sm text-left transition border ${
+        selected
+          ? 'border-[var(--accent-border)]'
+          : 'border-transparent hover:bg-[var(--surface-hover)]'
+      }`}
+      style={selected ? { background: 'var(--accent-soft)' } : undefined}>
+      <PositionBadge position={p.position} />
+      <span className="flex-1 truncate font-medium">{p.name}</span>
+      <Rating value={p.ovr} size="sm" />
     </button>
   );
 
   return (
-    <div className="grid md:grid-cols-2 gap-6">
-      <section>
-        <h2 className="text-sm uppercase tracking-wider text-[#8fb59d] mb-3">Основа · {starters.length}</h2>
-        <div className="space-y-1.5">
-          {starters.map((p) => <Row key={p.id} p={p} selected={outId === p.id} onClick={() => setOutId(p.id)} />)}
-        </div>
-      </section>
+    <>
+      <div className="grid md:grid-cols-2 gap-8">
+        <section>
+          <div className="flex items-baseline justify-between mb-3">
+            <h3>Основной состав</h3>
+            <span className="text-sm text-[var(--text-muted)] tabular">{starters.length} / 11</span>
+          </div>
+          <div className="space-y-0.5">
+            {starters.map((p) => <Row key={p.id} p={p} selected={outId === p.id} onClick={() => setOutId(outId === p.id ? null : p.id)} />)}
+          </div>
+        </section>
 
-      <section>
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-sm uppercase tracking-wider text-[#8fb59d]">Запас · {bench.length}</h2>
-        </div>
-        <div className="space-y-1.5">
-          {bench.map((p) => <Row key={p.id} p={p} selected={inId === p.id} onClick={() => setInId(p.id)} />)}
-        </div>
-      </section>
-
-      {/* Панель обмена */}
-      <div className="md:col-span-2 sticky bottom-4">
-        <form action={swapPlayers} className="flex items-center gap-3 bg-[#0d160f] border border-white/10 rounded-xl p-3">
-          <input type="hidden" name="out_player_id" value={outId ?? ''} />
-          <input type="hidden" name="in_player_id" value={inId ?? ''} />
-          <span className="text-xs text-[#8fb59d] flex-1">
-            {outId && inId ? 'Готово к обмену: основной ↔ запасной' : 'Выбери одного из основы и одного из запаса'}
-          </span>
-          <button disabled={!outId || !inId}
-            className="rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#07120b] font-semibold px-5 py-2 text-sm">
-            🔁 Поменять местами
-          </button>
-        </form>
+        <section>
+          <div className="flex items-baseline justify-between mb-3">
+            <h3>Запас</h3>
+            <span className="text-sm text-[var(--text-muted)] tabular">{bench.length}</span>
+          </div>
+          <div className="space-y-0.5">
+            {bench.length === 0
+              ? <p className="text-sm text-[var(--text-muted)] py-4">Нет запасных игроков.</p>
+              : bench.map((p) => <Row key={p.id} p={p} selected={inId === p.id} onClick={() => setInId(inId === p.id ? null : p.id)} />)}
+          </div>
+        </section>
       </div>
-    </div>
+
+      {/* Контекстная панель обмена — только когда выбраны оба */}
+      {outP && inP && (
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-6 z-40">
+          <form action={swapPlayers}
+            className="flex items-center gap-3 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border-strong)] shadow-[0_10px_30px_rgba(0,0,0,.45)] pl-4 pr-3 py-2.5">
+            <input type="hidden" name="out_player_id" value={outP.id} />
+            <input type="hidden" name="in_player_id" value={inP.id} />
+            <span className="text-sm font-medium">{outP.name}</span>
+            <ArrowLeftRight size={16} className="text-[var(--accent)]" />
+            <span className="text-sm font-medium">{inP.name}</span>
+            <button className="btn btn-primary btn-sm ml-2">Поменять</button>
+            <button type="button" onClick={() => { setOutId(null); setInId(null); }}
+              className="btn btn-ghost btn-sm px-2">Отмена</button>
+          </form>
+        </div>
+      )}
+    </>
   );
 }

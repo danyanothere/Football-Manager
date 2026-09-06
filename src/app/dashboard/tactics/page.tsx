@@ -30,10 +30,12 @@ export default async function TacticsPage() {
   const starters: Starter[] = (lineup ?? []).map((l) => {
     // players приходит объектом (foreign relation)
     const p = l.players as unknown as { id: string; first_name: string; last_name: string; position: PositionType };
+    const surname = (p.last_name || p.first_name || '').trim();
+    const first = (p.first_name || surname || '?').trim();
     return {
       player_id: p.id,
-      name: p.last_name,
-      label: (p.first_name[0] + p.last_name[0]).toUpperCase(),
+      name: surname,
+      label: ((first[0] ?? '') + (p.last_name?.[0] ?? '')).toUpperCase() || (first[0] ?? '?').toUpperCase(),
       position: p.position,
     };
   });

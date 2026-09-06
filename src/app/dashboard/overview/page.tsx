@@ -1,0 +1,172 @@
+import { redirect } from 'next/navigation';
+import Link from 'next/link';
+import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { ensureLineup } from '@/lib/game/league';
+import { overall, type Player } from '@/lib/game/types';
+import { PageHeader, ClubBadge, StatStrip, MoneyValue, formatMoney } from '@/components/ui';
+import { Swords, ChevronRight } from 'lucide-react';
+
+type ClubMini = { id: string; name: string; short_name: string; primary_color: string; secondary_color: string };
+
+async function teamOvrFormation(supabase: Awaited<ReturnType<typeof createClient>>, clubId: string) {
+  const [{ data: tactics }, { data: lineup }] = await Promise.all([
+    supabase.from('tactics').select('formation_id').eq('club_id', clubId).maybeSingle(),
+    supabase.from('lineup_slots').select('players(*)').eq('club_id', clubId).eq('is_starter', true),
+  ]);
+  const starters = (lineup ?? []).map((l) => l.players as unknown as Player);
+  const ovr = starters.length ? Math.round(starters.reduce((s, p) => s + overall(p), 0) / starters.length) : null;
+  return { formation: tactics?.formation_id ?? null, ovr };
+}
+
+export default async function OverviewPage() {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) redirect('/login');
+  const { data: club } = await supabase.from('clubs').select('*').eq('owner_id', user.id).maybeSingle();
+  if (!club) redirect('/dashboard');
+
+  await ensureLineup(createAdminClient(), club.id);
+
+  const { data: season } = await supabase.from('seasons').select('id, number').eq('is_current', true).maybeSingle();
+
+  // Следующий матч
+  const fxSel = 'id, scheduled_at, status, home_score, away_score, home:home_club_id(id,name,short_name,primary_color,secondary_color), away:away_club_id(id,name,short_name,primary_color,secondary_color)';
+  const { data: upcoming } = await supabase.from('fixtures').select(fxSel)
+    .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`).eq('status', 'scheduled')
+    .order('scheduled_at', { ascending: true }).limit(1);
+  const next = upcoming?.[0];
+  const opp = next ? ((next.home as unknown as ClubMini).id === club.id ? next.away : next.home) as unknown as ClubMini : null;
+
+  // Последние матчи
+  const { data: recent } = await supabase.from('fixtures').select(fxSel)
+    .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`).eq('status', 'finished')
+    .order('created_at', { ascending: false }).limit(3);
+
+  // Позиция в таблице
+  let position: number | null = null;
+  if (season) {
+    const { data: rows } = await supabase.from('season_clubs').select('club_id, points, gf, ga').eq('season_id', season.id);
+    const table = [...(rows ?? [])].sort((a, b) => b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf);
+    const idx = table.findIndex((r) => r.club_id === club.id);
+    if (idx >= 0) position = idx + 1;
+  }
+
+  // Состав + OVR
+  const { data: squad } = await supabase.from('players').select('*').eq('club_id', club.id);
+  const players = (squad ?? []) as Player[];
+  const homeMeta = await teamOvrFormation(supabase, club.id);
+  const oppMeta = opp ? await teamOvrFormation(supabase, opp.id) : null;
+
+  // Последняя финансовая операция
+  const { data: lastTx } = await supabase.from('transactions').select('*').eq('club_id', club.id).order('created_at', { ascending: false }).limit(1);
+  const tx = lastTx?.[0];
+
+  const metaLine = (m: { formation: string | null; ovr: number | null } | null) =>
+    m ? [m.formation, m.ovr != null ? `OVR ${m.ovr}` : null].filter(Boolean).join(' · ') : '';
+
+  const resultChip = (f: NonNullable<typeof recent>[number]) => {
+    const home = f.home as unknown as ClubMini;
+    const isHome = home.id === club.id;
+    const my = isHome ? f.home_score : f.away_score;
+    const th = isHome ? f.away_score : f.home_score;
+    const r = my > th ? 'В' : my < th ? 'П' : 'Н';
+    const color = r === 'В' ? 'var(--accent)' : r === 'П' ? 'var(--red)' : 'var(--amber)';
+    return { r, color, my, th, opp: (isHome ? f.away : f.home) as unknown as ClubMini };
+  };
+
+  return (
+    <div className="app-content">
+      <PageHeader title={club.name} subtitle={season ? `Сезон ${season.number}` : 'Межсезонье'}
+        right={<ClubBadge short={club.short_name} primary={club.primary_color} secondary={club.secondary_color} size={44} />} />
+
+      <div className="grid lg:grid-cols-[1.5fr_1fr] gap-6 items-start">
+        {/* Следующий матч */}
+        <div className="rounded-[var(--radius-lg)] border border-[var(--border)] overflow-hidden"
+          style={{ background: 'linear-gradient(160deg, var(--surface-2), var(--surface))' }}>
+          <div className="px-5 py-3 border-b border-[var(--border)] flex items-center gap-2">
+            <Swords size={15} className="text-[var(--accent)]" />
+            <span className="eyebrow">{next ? 'Следующий матч' : 'Матчи не запланированы'}</span>
+          </div>
+          <div className="px-6 py-8 grid grid-cols-[1fr_auto_1fr] items-center gap-4">
+            <div className="flex flex-col items-center gap-2 text-center">
+              <ClubBadge short={club.short_name} primary={club.primary_color} secondary={club.secondary_color} size={56} />
+              <div className="font-semibold text-sm">{club.name}</div>
+              <div className="text-xs text-[var(--text-muted)] tabular">{metaLine(homeMeta) || '—'}</div>
+            </div>
+            <div className="stat-num text-2xl text-[var(--text-muted)] tracking-widest">VS</div>
+            <div className="flex flex-col items-center gap-2 text-center">
+              {opp ? (
+                <>
+                  <ClubBadge short={opp.short_name} primary={opp.primary_color} secondary={opp.secondary_color} size={56} />
+                  <div className="font-semibold text-sm">{opp.name}</div>
+                  <div className="text-xs text-[var(--text-muted)] tabular">{metaLine(oppMeta) || '—'}</div>
+                </>
+              ) : (
+                <>
+                  <div className="grid place-items-center border border-dashed border-[var(--border-strong)] text-[var(--text-muted)]" style={{ width: 56, height: 56, borderRadius: 16 }}>?</div>
+                  <div className="font-semibold text-sm text-[var(--text-secondary)]">—</div>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="px-6 pb-6 flex gap-3 justify-center">
+            <Link href="/dashboard/match" className="btn btn-primary btn-sm">В матч-центр</Link>
+            <Link href="/dashboard/tactics" className="btn btn-secondary btn-sm">Тактика</Link>
+          </div>
+        </div>
+
+        {/* Key stats */}
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-px bg-[var(--border)] rounded-[var(--radius-md)] overflow-hidden">
+            <div className="bg-[var(--surface)] px-4 py-4">
+              <div className="stat-num text-[26px] leading-none">{position ? `#${position}` : '—'}</div>
+              <div className="eyebrow mt-2">Место в лиге</div>
+            </div>
+            <div className="bg-[var(--surface)] px-4 py-4">
+              <div className="stat-num text-[26px] leading-none text-[var(--accent)]">{homeMeta.ovr ?? '—'}</div>
+              <div className="eyebrow mt-2">Team OVR</div>
+            </div>
+            <div className="bg-[var(--surface)] px-4 py-4">
+              <div className="stat-num text-[22px] leading-none"><MoneyValue value={club.budget} /></div>
+              <div className="eyebrow mt-2">Баланс</div>
+            </div>
+            <div className="bg-[var(--surface)] px-4 py-4">
+              <div className="stat-num text-[26px] leading-none">{players.length}</div>
+              <div className="eyebrow mt-2">Игроков</div>
+            </div>
+          </div>
+
+          {/* Последние результаты */}
+          <div className="rounded-[var(--radius-md)] border border-[var(--border)] p-4">
+            <div className="eyebrow mb-3">Последние результаты</div>
+            {(!recent || recent.length === 0) ? (
+              <p className="text-sm text-[var(--text-muted)]">Ещё нет сыгранных матчей.</p>
+            ) : (
+              <div className="space-y-2">
+                {recent.map((f) => {
+                  const c = resultChip(f);
+                  return (
+                    <Link key={f.id} href={`/dashboard/match/${f.id}`} className="flex items-center gap-2.5 text-sm data-row rounded-lg px-1.5 py-1">
+                      <span className="w-5 h-5 rounded grid place-items-center text-[11px] font-bold" style={{ color: c.color, background: `color-mix(in srgb, ${c.color} 14%, transparent)` }}>{c.r}</span>
+                      <span className="tabular font-semibold">{c.my}:{c.th}</span>
+                      <span className="text-[var(--text-secondary)] truncate flex-1">{c.opp.name}</span>
+                      <ChevronRight size={14} className="text-[var(--text-muted)]" />
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {tx && (
+            <div className="rounded-[var(--radius-md)] border border-[var(--border)] p-4 flex items-center justify-between">
+              <div className="min-w-0"><div className="eyebrow mb-1">Последняя операция</div><div className="text-sm truncate">{tx.description}</div></div>
+              <span className={`stat-num text-sm ${tx.amount >= 0 ? 'text-[var(--accent)]' : 'text-[var(--red)]'}`}>{tx.amount >= 0 ? '+' : '−'}{formatMoney(Math.abs(tx.amount))}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

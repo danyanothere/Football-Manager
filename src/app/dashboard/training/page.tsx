@@ -57,7 +57,7 @@ export default async function TrainingPage({ searchParams }: { searchParams: Pro
                     <option key={a} value={a}>{ATTR_LABEL[a]} · {money(trainCost(p[a]))}</option>
                   ))}
                 </select>
-                <button className="btn btn-primary btn-sm">Тренировать</button>
+                <button className="btn btn-secondary btn-sm hover:!bg-[var(--accent)] hover:!text-[var(--accent-ink)] hover:!border-transparent">Тренировать</button>
               </form>
             </div>
           ))}

@@ -31,33 +31,26 @@ export default function RulesEditor({ players }: { players: P[] }) {
   const cond = CONDITIONS.find((c) => c.value === condition)!;
   const autoAllowed = condition === 'injury';
 
-  const sel = 'w-full rounded-lg bg-[#0d160f] border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500';
-  const lbl = 'block text-xs text-[#8fb59d] mb-1';
+  const sel = 'w-full rounded-[var(--radius-sm)] bg-[var(--bg)] border border-[var(--border)] px-3 h-10 text-sm outline-none focus:border-[var(--accent)]';
 
   return (
-    <form action={addRule} className="bg-[#12211a] border border-white/10 rounded-xl p-5 space-y-4">
-      <h3 className="font-semibold">Новое правило</h3>
-
-      {/* Условие */}
-      <div>
-        <label className={lbl}>ЕСЛИ (условие)</label>
+    <form action={addRule} className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+      {/* ЕСЛИ */}
+      <Step label="ЕСЛИ" color="var(--amber)">
         <select name="condition" value={condition} onChange={(e) => { setCondition(e.target.value); if (e.target.value !== 'injury' && outMode === 'auto') setOutMode('position'); }} className={sel}>
           {CONDITIONS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
         </select>
-        <p className="text-[11px] text-[#8fb59d] mt-1">{cond.hint}</p>
-      </div>
+        {cond.needsMinute && (
+          <div className="mt-2 flex items-center gap-2">
+            <span className="text-xs text-[var(--text-muted)] whitespace-nowrap">начиная с минуты</span>
+            <input name="minute" type="number" min={1} max={120} defaultValue={60} className={`${sel} w-24`} />
+          </div>
+        )}
+        <p className="text-[11px] text-[var(--text-muted)] mt-2">{cond.hint}</p>
+      </Step>
 
-      {/* Минута */}
-      {cond.needsMinute && (
-        <div>
-          <label className={lbl}>Минута (с какой действует)</label>
-          <input name="minute" type="number" min={1} max={120} defaultValue={60} className={sel} />
-        </div>
-      )}
-
-      {/* Кого убрать */}
-      <div>
-        <label className={lbl}>ТО убрать с поля</label>
+      {/* ТО убрать */}
+      <Step label="ТО УБРАТЬ" color="var(--red)">
         <select name="out_mode" value={outMode} onChange={(e) => setOutMode(e.target.value)} className={sel}>
           {autoAllowed && <option value="auto">Автоматически (травмированного)</option>}
           <option value="position">Любого этой позиции</option>
@@ -73,11 +66,10 @@ export default function RulesEditor({ players }: { players: P[] }) {
             {starters.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.position})</option>)}
           </select>
         )}
-      </div>
+      </Step>
 
-      {/* Кого выпустить */}
-      <div>
-        <label className={lbl}>И выпустить</label>
+      {/* И ВЫПУСТИТЬ */}
+      <Step label="И ВЫПУСТИТЬ" color="var(--accent)">
         <select name="in_mode" value={inMode} onChange={(e) => setInMode(e.target.value)} className={sel}>
           <option value="position">Запасного той же позиции (авто)</option>
           <option value="player">Конкретного запасного</option>
@@ -87,17 +79,31 @@ export default function RulesEditor({ players }: { players: P[] }) {
             {bench.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.position})</option>)}
           </select>
         )}
-      </div>
+      </Step>
 
-      {/* Приоритет */}
-      <div>
-        <label className={lbl}>Приоритет (меньше = раньше проверяется)</label>
-        <input name="priority" type="number" min={0} max={99} defaultValue={0} className={sel} />
-      </div>
+      {/* ПРИОРИТЕТ */}
+      <Step label="ПРИОРИТЕТ" color="var(--blue)" last>
+        <div className="flex items-center gap-2">
+          <input name="priority" type="number" min={0} max={99} defaultValue={0} className={`${sel} w-24`} />
+          <span className="text-xs text-[var(--text-muted)]">меньше = раньше проверяется</span>
+        </div>
+      </Step>
 
-      <button className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07120b] font-semibold py-2.5 text-sm transition">
-        Добавить правило
-      </button>
+      <div className="p-4 border-t border-[var(--border)]">
+        <button className="btn btn-primary w-full">Добавить правило</button>
+      </div>
     </form>
+  );
+}
+
+function Step({ label, color, children, last }: { label: string; color: string; children: React.ReactNode; last?: boolean }) {
+  return (
+    <div className={`p-4 ${last ? '' : 'border-b border-[var(--border)]'}`}>
+      <div className="flex items-center gap-2 mb-2">
+        <span className="w-1 h-3.5 rounded-full" style={{ background: color }} />
+        <span className="text-[11px] font-bold tracking-wider" style={{ color }}>{label}</span>
+      </div>
+      {children}
+    </div>
   );
 }

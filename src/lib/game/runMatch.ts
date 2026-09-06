@@ -181,7 +181,7 @@ async function buildLineupSnapshot(
       if (idx >= 0) used.add(idx);
       const p = idx >= 0 ? starters[idx] : undefined;
       const c = custom[s.slot] ?? { x: s.x, y: s.y };
-      return { name: (p?.name ?? '').split(' ').slice(-1)[0], x: c.x, y: c.y, position: (p?.position ?? need) as PositionType };
+      return { name: (p?.name ?? '').trim().split(/\s+/).slice(-1)[0] || '', x: c.x, y: c.y, position: (p?.position ?? need) as PositionType };
     });
   };
 

@@ -4,13 +4,14 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
-import { Users, ClipboardList, Target, Repeat, Coins, Dumbbell, Goal, Trophy, Wallet, ShieldCheck, LogOut, Menu, X } from 'lucide-react';
+import { LayoutDashboard, Users, ClipboardList, Target, Repeat, Coins, Dumbbell, Goal, Trophy, Wallet, ShieldCheck, LogOut, Menu, X } from 'lucide-react';
 import { signOut } from '@/app/login/actions';
 import { ClubBadge } from './ui';
 
 type Club = { name: string; short_name: string; primary_color: string; secondary_color: string; budget: number };
 
 const NAV = [
+  { href: '/dashboard/overview', label: 'Обзор', Icon: LayoutDashboard },
   { href: '/dashboard', label: 'Состав', Icon: Users, exact: true },
   { href: '/dashboard/lineup', label: 'Расстановка', Icon: ClipboardList },
   { href: '/dashboard/tactics', label: 'Тактика', Icon: Target },

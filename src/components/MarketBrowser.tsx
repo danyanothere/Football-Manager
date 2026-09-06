@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Search, ArrowUpDown } from 'lucide-react';
 import { buyPlayer } from '@/app/dashboard/market/actions';
 import { PlayerIdentity, PositionBadge, Rating, MoneyValue } from './ui';
 import type { PositionType } from '@/lib/game/types';
@@ -53,13 +53,16 @@ export default function MarketBrowser({ agents, budget }: { agents: MarketRow[];
           type="number" min={0} step={500000} placeholder="Макс. цена €" className={`${ctrl} w-[150px]`} />
         <input value={minOvr} onChange={(e) => setMinOvr(e.target.value === '' ? '' : Number(e.target.value))}
           type="number" min={0} max={99} placeholder="Мин. OVR" className={`${ctrl} w-[120px]`} />
-        <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className={ctrl}>
-          <option value="price_asc">Цена ↑</option>
-          <option value="price_desc">Цена ↓</option>
-          <option value="ovr_desc">OVR ↓</option>
-          <option value="ovr_asc">OVR ↑</option>
-          <option value="age_asc">Возраст ↑</option>
-        </select>
+        <div className="flex items-center gap-1.5">
+          <ArrowUpDown size={15} className="text-[var(--text-muted)]" />
+          <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className={ctrl}>
+            <option value="price_asc">Сначала дешёвые</option>
+            <option value="price_desc">Сначала дорогие</option>
+            <option value="ovr_desc">Выше рейтинг</option>
+            <option value="ovr_asc">Ниже рейтинг</option>
+            <option value="age_asc">Моложе</option>
+          </select>
+        </div>
         <button onClick={() => setAffordable((v) => !v)}
           className={`btn btn-sm ${affordable ? 'btn-primary' : 'btn-secondary'}`}>
           Только доступные

@@ -137,15 +137,15 @@ export default function Pitch({
               onClick={p.onClick ? () => { if (!moved.current) p.onClick!(p.id); } : undefined}
               onPointerDown={onMove ? (e) => onPointerDown(e, p.id) : undefined}>
               {/* тень */}
-              <ellipse cx={cx} cy={cy + 20} rx="15" ry="4" fill="#000" opacity="0.28"
+              <ellipse cx={cx} cy={cy + 25} rx="18" ry="4.5" fill="#000" opacity="0.28"
                 style={{ transition: animate ? 'cx 0.6s ease, cy 0.6s ease' : undefined }} />
               {/* тёмный токен с цветным ободком */}
-              <circle cx={cx} cy={cy} r="19" fill="#0b1712" stroke={p.color} strokeWidth="3"
+              <circle cx={cx} cy={cy} r="24" fill="#0b1712" stroke={p.color} strokeWidth="3"
                 style={{ transition: animate ? 'cx 0.6s ease, cy 0.6s ease' : undefined }} />
-              <text x={cx} y={cy + 5.5} fill="#f2f6f3" style={{ transition: animate ? 'x 0.6s ease, y 0.6s ease' : undefined }}>{p.label}</text>
+              <text x={cx} y={cy + 6.5} fill="#f2f6f3" fontSize="18" style={{ transition: animate ? 'x 0.6s ease, y 0.6s ease' : undefined }}>{p.label}</text>
               {p.name && (
-                <text x={cx} y={cy + 36} fill="#f2f6f3" fontSize="12.5" fontWeight="600"
-                  style={{ paintOrder: 'stroke', stroke: '#04140c', strokeWidth: 3.5, transition: animate ? 'x 0.6s ease, y 0.6s ease' : undefined }}>
+                <text x={cx} y={cy + 44} fill="#f2f6f3" fontSize="14" fontWeight="600"
+                  style={{ paintOrder: 'stroke', stroke: '#04140c', strokeWidth: 4, transition: animate ? 'x 0.6s ease, y 0.6s ease' : undefined }}>
                   {p.name}
                 </text>
               )}

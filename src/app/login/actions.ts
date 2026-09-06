@@ -13,7 +13,7 @@ export async function signIn(formData: FormData) {
   if (error) redirect('/login?error=' + encodeURIComponent(error.message));
 
   revalidatePath('/', 'layout');
-  redirect('/dashboard');
+  redirect('/dashboard/overview');
 }
 
 export async function signUp(formData: FormData) {
@@ -31,7 +31,7 @@ export async function signUp(formData: FormData) {
   }
 
   revalidatePath('/', 'layout');
-  redirect('/dashboard');
+  redirect('/dashboard/overview');
 }
 
 export async function signOut() {
