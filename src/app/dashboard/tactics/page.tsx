@@ -66,7 +66,7 @@ export default async function TacticsPage() {
             </div>
             <h1 className="text-lg font-bold">{club.name}</h1>
           </div>
-          <nav className="flex gap-1 text-sm">
+          <nav className="flex flex-wrap gap-1 text-sm justify-end">
             <Link href="/dashboard" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Состав</Link>
             <Link href="/dashboard/tactics" className="px-3 py-1.5 rounded-lg bg-white/10 text-white">Тактика</Link>
             <Link href="/dashboard/rules" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Замены</Link>

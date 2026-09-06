@@ -96,8 +96,9 @@ export default async function Dashboard({
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <nav className="flex gap-1 text-sm">
+            <nav className="flex flex-wrap gap-1 text-sm justify-end">
               <Link href="/dashboard" className="px-3 py-1.5 rounded-lg bg-white/10 text-white">Состав</Link>
+              <Link href="/dashboard/lineup" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Расстановка</Link>
               <Link href="/dashboard/tactics" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Тактика</Link>
               <Link href="/dashboard/rules" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Замены</Link>
               <Link href="/dashboard/market" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Рынок</Link>
