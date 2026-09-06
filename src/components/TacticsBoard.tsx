@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState, useTransition } from 'react';
+import { CircleDot, Zap, Send, Flame, Shield, LayoutGrid, SlidersHorizontal, RotateCcw, Move, Check } from 'lucide-react';
 import Pitch from './Pitch';
 import PlayerProfileModal, { type PlayerStats } from './PlayerProfileModal';
 import { saveTactics } from '@/app/dashboard/tactics/actions';
@@ -17,12 +18,12 @@ const SLOT_POSITION: Record<string, PositionType> = {
   LW: 'FWD', RW: 'FWD', LST: 'FWD', ST: 'FWD', RST: 'FWD', CF: 'FWD',
 };
 
-const STYLES: { value: TacticStyle; label: string; desc: string }[] = [
-  { value: 'possession', label: 'Владение', desc: 'Контроль мяча, короткий пас' },
-  { value: 'quick_attack', label: 'Быстрая атака', desc: 'Контратаки, вертикаль' },
-  { value: 'long_ball', label: 'Длинный пас', desc: 'Забросы на нападающих' },
-  { value: 'high_press', label: 'Прессинг', desc: 'Высокий отбор' },
-  { value: 'park_the_bus', label: 'От обороны', desc: 'Закрытый футбол' },
+const STYLES: { value: TacticStyle; label: string; desc: string; Icon: typeof Zap }[] = [
+  { value: 'possession', label: 'Владение', desc: 'Контроль мяча и короткий пас', Icon: CircleDot },
+  { value: 'quick_attack', label: 'Быстрая атака', desc: 'Контратаки и вертикаль', Icon: Zap },
+  { value: 'long_ball', label: 'Длинный пас', desc: 'Забросы на нападающих', Icon: Send },
+  { value: 'high_press', label: 'Прессинг', desc: 'Высокий агрессивный отбор', Icon: Flame },
+  { value: 'park_the_bus', label: 'От обороны', desc: 'Закрытый оборонительный футбол', Icon: Shield },
 ];
 
 export default function TacticsBoard({
@@ -106,8 +107,10 @@ export default function TacticsBoard({
     });
   }
 
+  const styleLabel = STYLES.find((s) => s.value === style)?.label;
+
   return (
-    <div className="grid lg:grid-cols-[1.4fr_1fr] gap-6">
+    <div className="grid lg:grid-cols-[1.7fr_1fr] gap-6 items-start">
       {selectedPlayer && (
         <PlayerProfileModal
           player={selectedPlayer}
@@ -116,75 +119,110 @@ export default function TacticsBoard({
         />
       )}
 
-      {/* Поле */}
-      <div>
-        <Pitch players={positioned} onMove={moveSlot} />
-        <div className="flex items-center justify-between mt-2 gap-2">
-          <p className="text-xs text-[#8fb59d]">
-            🖐️ Перетаскивай игроков по полю — своя расстановка.
-          </p>
-          {Object.keys(customPos).length > 0 && (
-            <button onClick={() => setCustomPos({})}
-              className="text-xs text-[#8fb59d] hover:text-white border border-white/10 rounded-lg px-2 py-1 shrink-0">
-              Сбросить
-            </button>
-          )}
+      {/* ЛЕВО: тактическая доска */}
+      <div className="card overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border)]">
+          <div>
+            <h2 className="text-[15px] font-semibold">Тактическая доска</h2>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">Расстановка основы · вид сверху</p>
+          </div>
+          <span className="text-xs px-2.5 py-1 rounded-md bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-secondary)] tabular">
+            {formation.name} · {styleLabel}
+          </span>
         </div>
-        <p className="text-xs text-[#8fb59d] mt-1 text-center">
-          Схема <b className="text-white">{formation.name}</b> · стиль{' '}
-          <b className="text-white">{STYLES.find((s) => s.value === style)?.label}</b>.
-          После перерыва команда меняется сторонами.
-        </p>
+
+        <div className="p-4">
+          <Pitch players={positioned} onMove={moveSlot} />
+        </div>
+
+        {/* Utility bar */}
+        <div className="flex items-center justify-between gap-3 px-5 py-3 border-t border-[var(--border)]">
+          <span className="flex items-center gap-2 text-[13px] text-[var(--text-secondary)]">
+            <Move size={16} className="text-[var(--accent)]" />
+            Перетаскивайте игроков для своей расстановки
+          </span>
+          <button onClick={() => setCustomPos({})} disabled={Object.keys(customPos).length === 0}
+            className="btn btn-secondary btn-sm">
+            <RotateCcw size={15} /> Сбросить
+          </button>
+        </div>
       </div>
 
-      {/* Панель управления */}
+      {/* ПРАВО: панели */}
       <div className="space-y-5">
         {/* Схема */}
-        <section>
-          <h3 className="text-xs uppercase tracking-wider text-[#8fb59d] mb-2">Схема · {formations.length}</h3>
-          <div className="grid grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-1">
-            {formations.map((f) => (
-              <button key={f.id} onClick={() => setFormationId(f.id)}
-                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold border transition text-left ${
-                  f.id === formationId
-                    ? 'bg-emerald-500 text-[#07120b] border-emerald-400'
-                    : 'bg-[#12211a] text-[#e7f0ea] border-white/10 hover:border-emerald-500/50'
-                }`}>
-                {f.name}
-              </button>
-            ))}
+        <section className="card p-4">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <LayoutGrid size={16} className="text-[var(--text-secondary)]" />
+              <h3 className="text-[15px] font-semibold">Схема</h3>
+            </div>
+            <span className="text-xs text-[var(--text-muted)] tabular">{formations.length} доступно</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 max-h-[280px] overflow-y-auto pr-1">
+            {formations.map((f) => {
+              const active = f.id === formationId;
+              return (
+                <button key={f.id} onClick={() => setFormationId(f.id)}
+                  className={`flex items-center justify-between h-11 rounded-[var(--radius-sm)] px-3 text-[13px] font-semibold border text-left transition ${
+                    active
+                      ? 'text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)] border-[var(--border)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
+                  }`}
+                  style={active ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)' } : undefined}>
+                  <span className="truncate">{f.name}</span>
+                  {active && <Check size={15} className="text-[var(--accent)] shrink-0" />}
+                </button>
+              );
+            })}
           </div>
         </section>
 
-        {/* Стиль */}
-        <section>
-          <h3 className="text-xs uppercase tracking-wider text-[#8fb59d] mb-2">Стиль игры</h3>
-          <div className="space-y-1.5">
-            {STYLES.map((s) => (
-              <button key={s.value} onClick={() => setStyle(s.value)}
-                className={`w-full text-left rounded-lg px-3 py-2 border transition ${
-                  s.value === style
-                    ? 'bg-emerald-500/15 border-emerald-500/50'
-                    : 'bg-[#12211a] border-white/10 hover:border-emerald-500/30'
-                }`}>
-                <div className="text-sm font-semibold">{s.label}</div>
-                <div className="text-xs text-[#8fb59d]">{s.desc}</div>
-              </button>
-            ))}
+        {/* Стиль игры */}
+        <section className="card p-4">
+          <h3 className="eyebrow mb-3">Стиль игры</h3>
+          <div className="space-y-2">
+            {STYLES.map((s) => {
+              const active = s.value === style;
+              const Icon = s.Icon;
+              return (
+                <button key={s.value} onClick={() => setStyle(s.value)}
+                  className={`w-full flex items-center gap-3 text-left rounded-[var(--radius-sm)] px-3 py-2.5 border transition ${
+                    active
+                      ? ''
+                      : 'border-[var(--border)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)]'
+                  }`}
+                  style={active ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)' } : undefined}>
+                  <span className={`w-9 h-9 rounded-lg grid place-items-center shrink-0 ${active ? 'text-[var(--accent)]' : 'text-[var(--text-secondary)]'}`}
+                    style={{ background: active ? 'rgba(25,230,140,0.12)' : 'var(--surface-hover)' }}>
+                    <Icon size={18} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold">{s.label}</span>
+                    <span className="block text-xs text-[var(--text-muted)] truncate">{s.desc}</span>
+                  </span>
+                  {active && <Check size={16} className="text-[var(--accent)] ml-auto shrink-0" />}
+                </button>
+              );
+            })}
           </div>
         </section>
 
-        {/* Ползунки */}
-        <section className="space-y-3">
-          <h3 className="text-xs uppercase tracking-wider text-[#8fb59d]">Настройки</h3>
-          <Slider label="Линия обороны" hint={['низкая', 'высокая']} value={defLine} onChange={setDefLine} />
-          <Slider label="Темп" hint={['медленно', 'быстро']} value={tempo} onChange={setTempo} />
-          <Slider label="Агрессия в отборе" hint={['мягко', 'жёстко']} value={aggr} onChange={setAggr} />
+        {/* Настройки */}
+        <section className="card p-4">
+          <div className="flex items-center gap-2 mb-4">
+            <SlidersHorizontal size={16} className="text-[var(--text-secondary)]" />
+            <h3 className="text-[15px] font-semibold">Установки команды</h3>
+          </div>
+          <div className="space-y-5">
+            <Slider label="Линия обороны" hint={['низкая', 'высокая']} value={defLine} onChange={setDefLine} />
+            <Slider label="Темп" hint={['медленно', 'быстро']} value={tempo} onChange={setTempo} />
+            <Slider label="Агрессия в отборе" hint={['мягко', 'жёстко']} value={aggr} onChange={setAggr} />
+          </div>
         </section>
 
-        <button onClick={onSave} disabled={pending}
-          className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#07120b] font-semibold py-2.5 text-sm transition">
-          {pending ? 'Сохраняю…' : saved ? 'Сохранено ✓' : 'Сохранить тактику'}
+        <button onClick={onSave} disabled={pending} className="btn btn-primary w-full">
+          {pending ? 'Сохраняю…' : saved ? <><Check size={16} /> Сохранено</> : 'Сохранить тактику'}
         </button>
       </div>
     </div>
@@ -198,14 +236,13 @@ function Slider({
 }) {
   return (
     <div>
-      <div className="flex justify-between text-xs mb-1">
-        <span className="text-[#e7f0ea]">{label}</span>
-        <span className="text-[#8fb59d] tabular-nums">{value}</span>
+      <div className="flex justify-between items-baseline mb-2">
+        <span className="text-[13px] font-medium text-[var(--text-primary)]">{label}</span>
+        <span className="text-[13px] font-semibold text-[var(--accent)] tabular">{value}</span>
       </div>
       <input type="range" min={0} max={100} value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full accent-emerald-500" />
-      <div className="flex justify-between text-[10px] text-[#8fb59d]">
+        onChange={(e) => onChange(Number(e.target.value))} />
+      <div className="flex justify-between text-[11px] text-[var(--text-muted)] mt-1.5">
         <span>{hint[0]}</span><span>{hint[1]}</span>
       </div>
     </div>

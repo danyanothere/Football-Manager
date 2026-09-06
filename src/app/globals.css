@@ -1,94 +1,174 @@
 @import "tailwindcss";
 
-/* ===================== Дизайн-токены ===================== */
+/* ============================================================
+   CLUBSYNC — DESIGN SYSTEM
+   ============================================================ */
 :root {
-  --bg: #070d09;
-  --bg-elev: #0d1712;
-  --bg-card: #101c15;
-  --line: rgba(255, 255, 255, 0.08);
-  --line-strong: rgba(255, 255, 255, 0.14);
-  --text: #e9f2ec;
-  --muted: #8aa596;
-  --accent: #22c55e;
-  --accent-2: #10b981;
-  --font-display: var(--font-display), "Oswald", system-ui, sans-serif;
-  --font-body: var(--font-body), "Manrope", system-ui, sans-serif;
+  /* Поверхности */
+  --bg: #08110e;
+  --surface: #0d1813;        /* карточки */
+  --surface-2: #111f19;      /* вторичная поверхность */
+  --surface-hover: #16271f;  /* hover */
+
+  /* Границы */
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.12);
+
+  /* Текст */
+  --text-primary: #f2f6f3;
+  --text-secondary: #96a69e;
+  --text-muted: #66776f;
+
+  /* Акцент */
+  --accent: #19e68c;
+  --accent-hover: #2af59b;
+  --accent-deep: #12b877;
+  --accent-soft: rgba(25, 230, 140, 0.10);
+  --accent-border: rgba(25, 230, 140, 0.35);
+  --accent-ink: #04140c;
+
+  /* Семантика */
+  --danger: #f4557a;
+  --warn: #f2b34e;
+
+  /* Поле */
+  --pitch-a: #195b38;
+  --pitch-b: #164f32;
+  --pitch-line: rgba(255, 255, 255, 0.70);
+
+  /* Радиусы */
+  --radius-sm: 9px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+
+  /* Шрифты */
+  --font-body: var(--font-manrope), "Manrope", system-ui, sans-serif;
+  --font-display: var(--font-manrope), "Manrope", system-ui, sans-serif;
+
+  /* Легаси-алиасы (чтобы старые страницы наследовали новую палитру) */
+  --line: var(--border);
+  --line-strong: var(--border-strong);
+  --text: var(--text-primary);
+  --muted: var(--text-secondary);
+  --bg-elev: var(--surface-2);
+  --bg-card: var(--surface);
+  --accent-2: var(--accent-deep);
 }
 
 @theme inline {
   --color-background: var(--bg);
-  --color-foreground: var(--text);
+  --color-foreground: var(--text-primary);
   --font-sans: var(--font-body);
-  --font-display: var(--font-display);
 }
 
-/* ===================== База ===================== */
+/* ============================================================
+   БАЗА
+   ============================================================ */
 body {
   background:
-    radial-gradient(1100px 520px at 50% -8%, rgba(34, 197, 94, 0.10), transparent 60%),
-    radial-gradient(900px 600px at 100% 0%, rgba(16, 185, 129, 0.06), transparent 55%),
+    radial-gradient(1200px 640px at 50% -12%, rgba(25, 230, 140, 0.06), transparent 62%),
+    radial-gradient(900px 620px at 100% 0%, rgba(25, 230, 140, 0.035), transparent 58%),
     var(--bg);
-  color: var(--text);
+  color: var(--text-primary);
   font-family: var(--font-body);
-  font-feature-settings: "cv02", "cv03", "cv04";
+  font-size: 14px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
 
-/* Заголовки — спортивный Oswald, чуть в разрядку */
 h1, h2, h3, h4 {
   font-family: var(--font-display);
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
 }
 
-.font-display { font-family: var(--font-display); }
+.eyebrow {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
 .tabular { font-variant-numeric: tabular-nums; }
 
-/* Табло/крупные цифры */
 .score-num {
   font-family: var(--font-display);
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
+  font-weight: 700;
 }
 
-/* Аккуратный фокус вместо системного */
+::selection { background: var(--accent-soft); color: var(--text-primary); }
+
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 6px;
 }
 
-/* Ссылки-кнопки без синего подчёркивания на тап */
 a, button { -webkit-tap-highlight-color: transparent; }
+* { transition-property: background-color, border-color, color, box-shadow, transform, opacity; transition-duration: 160ms; transition-timing-function: cubic-bezier(.4,0,.2,1); }
 
-/* Плавность на интерактиве */
-button, a, input, select { transition: background-color .15s ease, border-color .15s ease, color .15s ease, transform .1s ease, box-shadow .15s ease; }
+/* ============================================================
+   КНОПКИ
+   ============================================================ */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 40px; padding: 0 16px; border-radius: var(--radius-sm);
+  font-size: 14px; font-weight: 600; cursor: pointer;
+  border: 1px solid transparent; white-space: nowrap;
+}
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn-sm { height: 34px; padding: 0 12px; font-size: 13px; }
+.btn-primary { background: var(--accent); color: var(--accent-ink); }
+.btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+.btn-secondary { background: var(--surface-2); color: var(--text-primary); border-color: var(--border); }
+.btn-secondary:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-strong); }
+.btn-ghost { background: transparent; color: var(--text-secondary); }
+.btn-ghost:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-primary); }
+.btn-danger { background: transparent; color: var(--danger); border-color: rgba(244,85,122,.3); }
+.btn-danger:hover:not(:disabled) { background: rgba(244,85,122,.12); }
 
-/* ===================== Скроллбары ===================== */
-* { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.14) transparent; }
-*::-webkit-scrollbar { width: 8px; height: 8px; }
-*::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 999px; }
-*::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,.24); }
+/* Карточка */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
 
-/* ===================== Ползунки (range) ===================== */
+/* ============================================================
+   СКРОЛЛБАРЫ
+   ============================================================ */
+* { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.12) transparent; }
+*::-webkit-scrollbar { width: 7px; height: 7px; }
+*::-webkit-scrollbar-thumb { background: rgba(255,255,255,.10); border-radius: 999px; }
+*::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,.20); }
+
+/* ============================================================
+   СЛАЙДЕРЫ
+   ============================================================ */
 input[type="range"] {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 6px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--accent-2), var(--accent)) no-repeat;
-  background-color: rgba(255,255,255,.12);
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 6px; border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent-deep), var(--accent)) no-repeat;
+  background-color: rgba(255,255,255,.08);
 }
 input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 18px; height: 18px; border-radius: 50%;
-  background: #fff; border: 3px solid var(--accent);
-  cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.4);
+  -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; border: 3px solid var(--accent); cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0,0,0,.45);
 }
 input[type="range"]::-moz-range-thumb {
-  width: 18px; height: 18px; border-radius: 50%;
+  width: 16px; height: 16px; border-radius: 50%;
   background: #fff; border: 3px solid var(--accent); cursor: pointer;
 }
+select option { background: var(--surface-2); color: var(--text-primary); }
 
-/* Селекты — единый тёмный вид */
-select option { background: #101c15; color: var(--text); }
+/* ============================================================
+   ТОКЕНЫ ИГРОКОВ НА ПОЛЕ
+   ============================================================ */
+.pitch-token { transform-box: fill-box; transform-origin: center; transition: transform 140ms cubic-bezier(.4,0,.2,1); }
+.pitch-token:hover { transform: scale(1.06); }
+.pitch-token:active { cursor: grabbing; }

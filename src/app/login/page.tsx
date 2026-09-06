@@ -1,3 +1,4 @@
+import Image from 'next/image';
 import { signIn, signUp } from './actions';
 
 export default async function LoginPage({
@@ -19,8 +20,8 @@ export default async function LoginPage({
         <div className="absolute inset-0 opacity-[0.07]"
           style={{ backgroundImage: 'repeating-linear-gradient(90deg, #fff 0 2px, transparent 2px 84px)' }} />
         <div className="relative flex items-center gap-3">
-          <span className="text-3xl">⚽</span>
-          <span className="font-display text-xl font-semibold tracking-wide">FOOTBALL MANAGER</span>
+          <Image src="/img/logo.png" alt="ClubSync" width={40} height={40} className="rounded-lg object-contain" />
+          <span className="font-display text-xl font-extrabold tracking-tight">Club<span className="text-[var(--accent)]">Sync</span></span>
         </div>
         <div className="relative">
           <h1 className="font-display text-6xl font-bold leading-[0.95] mb-4">
@@ -32,18 +33,18 @@ export default async function LoginPage({
           </p>
         </div>
         <div className="relative flex gap-6 text-sm text-[var(--muted)]">
-          <span><b className="text-[var(--text)] font-display text-lg">8</b> схем</span>
-          <span><b className="text-[var(--text)] font-display text-lg">5</b> стилей игры</span>
-          <span><b className="text-[var(--text)] font-display text-lg">90'</b> симуляция</span>
+          <span><b className="text-[var(--text)] font-display text-lg">38</b> схем</span>
+          <span><b className="text-[var(--text)] font-display text-lg">1500+</b> игроков</span>
+          <span><b className="text-[var(--text)] font-display text-lg">90&apos;</b> симуляция</span>
         </div>
       </div>
 
       {/* Правая часть — форма */}
       <div className="flex items-center justify-center p-6">
         <div className="w-full max-w-sm">
-          <div className="lg:hidden text-center mb-8">
-            <div className="text-4xl mb-2">⚽</div>
-            <h1 className="font-display text-2xl font-bold tracking-wide">FOOTBALL MANAGER</h1>
+          <div className="lg:hidden flex flex-col items-center text-center mb-8">
+            <Image src="/img/logo.png" alt="ClubSync" width={64} height={64} className="rounded-xl object-contain mb-2" />
+            <h1 className="font-display text-2xl font-extrabold tracking-tight">Club<span className="text-[var(--accent)]">Sync</span></h1>
           </div>
 
           <h2 className="font-display text-3xl font-semibold mb-1">

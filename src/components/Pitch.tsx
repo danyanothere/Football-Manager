@@ -80,21 +80,25 @@ export default function Pitch({
       onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={onPointerUp}
       role="img" aria-label="Тактическая доска — поле сверху">
       <defs>
-        <pattern id="pitchStripes" width="105" height="680" patternUnits="userSpaceOnUse">
-          <rect width="105" height="680" fill="#2e7d47" />
-          <rect x="52.5" width="52.5" height="680" fill="#2a743f" />
+        <pattern id="pitchStripes" width="150" height="680" patternUnits="userSpaceOnUse">
+          <rect width="150" height="680" fill="#195b38" />
+          <rect x="75" width="75" height="680" fill="#164f32" />
         </pattern>
-        <linearGradient id="pitchVign" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#000" stopOpacity="0.18" />
-          <stop offset="0.5" stopColor="#000" stopOpacity="0" />
-          <stop offset="1" stopColor="#000" stopOpacity="0.22" />
+        <radialGradient id="pitchVign" cx="50%" cy="42%" r="75%">
+          <stop offset="55%" stopColor="#000" stopOpacity="0" />
+          <stop offset="100%" stopColor="#000" stopOpacity="0.34" />
+        </radialGradient>
+        <linearGradient id="pitchSheen" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#fff" stopOpacity="0.05" />
+          <stop offset="0.25" stopColor="#fff" stopOpacity="0" />
         </linearGradient>
       </defs>
 
       <rect x="0" y="0" width="1050" height="680" fill="url(#pitchStripes)" />
+      <rect x="0" y="0" width="1050" height="680" fill="url(#pitchSheen)" />
       <rect x="0" y="0" width="1050" height="680" fill="url(#pitchVign)" />
 
-      <g fill="none" stroke="rgba(255,255,255,0.92)" strokeWidth="3">
+      <g fill="none" stroke="rgba(255,255,255,0.62)" strokeWidth="2.5">
         <rect x="40" y="40" width="970" height="600" />
         <line x1="525" y1="40" x2="525" y2="640" />
         <circle cx="525" cy="340" r="82" />
@@ -120,22 +124,28 @@ export default function Pitch({
       </g>
 
       {/* Игроки */}
-      <g fontFamily="system-ui, sans-serif" fontWeight="700" fontSize="15" textAnchor="middle">
+      <g fontFamily="var(--font-body), system-ui, sans-serif" fontWeight="700" fontSize="16" textAnchor="middle">
         {players.map((p) => {
           const fx = mirror ? 1 - p.x : p.x;
           const cx = px(fx);
           const cy = py(p.y);
+          const interactive = onMove || p.onClick;
           return (
             <g key={p.id}
+              className={interactive ? 'pitch-token' : undefined}
               style={{ cursor: onMove ? 'grab' : p.onClick ? 'pointer' : 'default', transition: animate ? 'transform 0.6s ease' : undefined }}
               onClick={p.onClick ? () => { if (!moved.current) p.onClick!(p.id); } : undefined}
               onPointerDown={onMove ? (e) => onPointerDown(e, p.id) : undefined}>
-              <circle cx={cx} cy={cy} r="16" fill={p.color} stroke="#0c140f" strokeWidth="2"
+              {/* тень */}
+              <ellipse cx={cx} cy={cy + 20} rx="15" ry="4" fill="#000" opacity="0.28"
                 style={{ transition: animate ? 'cx 0.6s ease, cy 0.6s ease' : undefined }} />
-              <text x={cx} y={cy + 5} fill={p.textColor}>{p.label}</text>
+              {/* тёмный токен с цветным ободком */}
+              <circle cx={cx} cy={cy} r="19" fill="#0b1712" stroke={p.color} strokeWidth="3"
+                style={{ transition: animate ? 'cx 0.6s ease, cy 0.6s ease' : undefined }} />
+              <text x={cx} y={cy + 5.5} fill="#f2f6f3" style={{ transition: animate ? 'x 0.6s ease, y 0.6s ease' : undefined }}>{p.label}</text>
               {p.name && (
-                <text x={cx} y={cy + 32} fill="#fff" fontSize="12" fontWeight="600"
-                  style={{ paintOrder: 'stroke', stroke: '#0c140f', strokeWidth: 3 }}>
+                <text x={cx} y={cy + 36} fill="#f2f6f3" fontSize="12.5" fontWeight="600"
+                  style={{ paintOrder: 'stroke', stroke: '#04140c', strokeWidth: 3.5, transition: animate ? 'x 0.6s ease, y 0.6s ease' : undefined }}>
                   {p.name}
                 </text>
               )}
@@ -148,7 +158,7 @@ export default function Pitch({
       {ball && (
         <circle
           cx={px(ball.x)} cy={py(ball.y)} r="8"
-          fill="#ffffff" stroke="#0c140f" strokeWidth="1.5"
+          fill="#ffffff" stroke="#04140c" strokeWidth="1.5"
           style={{ transition: animate ? 'cx 0.5s linear, cy 0.5s linear' : undefined }}
         />
       )}
