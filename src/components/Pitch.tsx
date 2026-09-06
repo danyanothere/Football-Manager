@@ -25,9 +25,13 @@ function py(y: number) { return MY + y * (H - 2 * MY); }
 export default function Pitch({
   players,
   mirror = false,
+  ball,
+  animate = false,
 }: {
   players: PitchPlayer[];
   mirror?: boolean;
+  ball?: { x: number; y: number }; // позиция мяча в долях поля 0..1
+  animate?: boolean; // плавные переходы (для повтора матча)
 }) {
   return (
     <svg viewBox="0 0 1050 680" xmlns="http://www.w3.org/2000/svg"
@@ -81,9 +85,10 @@ export default function Pitch({
           const cy = py(p.y);
           return (
             <g key={p.id}
-              style={{ cursor: p.onClick ? 'pointer' : 'default' }}
+              style={{ cursor: p.onClick ? 'pointer' : 'default', transition: animate ? 'transform 0.6s ease' : undefined }}
               onClick={p.onClick ? () => p.onClick!(p.id) : undefined}>
-              <circle cx={cx} cy={cy} r="16" fill={p.color} stroke="#0c140f" strokeWidth="2" />
+              <circle cx={cx} cy={cy} r="16" fill={p.color} stroke="#0c140f" strokeWidth="2"
+                style={{ transition: animate ? 'cx 0.6s ease, cy 0.6s ease' : undefined }} />
               <text x={cx} y={cy + 5} fill={p.textColor}>{p.label}</text>
               {p.name && (
                 <text x={cx} y={cy + 32} fill="#fff" fontSize="12" fontWeight="600"
@@ -95,6 +100,15 @@ export default function Pitch({
           );
         })}
       </g>
+
+      {/* Мяч */}
+      {ball && (
+        <circle
+          cx={px(ball.x)} cy={py(ball.y)} r="8"
+          fill="#ffffff" stroke="#0c140f" strokeWidth="1.5"
+          style={{ transition: animate ? 'cx 0.5s linear, cy 0.5s linear' : undefined }}
+        />
+      )}
     </svg>
   );
 }

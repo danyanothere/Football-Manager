@@ -50,13 +50,14 @@ export async function buildTeam(admin: Admin, clubId: string): Promise<EngineTea
 // Записать результат матча: события, статы игроков, таблица; отметить finished
 export async function persistResult(
   admin: Admin, fixtureId: string, seasonId: string,
-  homeId: string, awayId: string, result: MatchResult
+  homeId: string, awayId: string, result: MatchResult,
+  lineups?: unknown
 ) {
   await admin.from('fixtures').update({
     status: 'finished',
     home_score: result.homeScore,
     away_score: result.awayScore,
-    snapshot: { stats: result.stats },
+    snapshot: { stats: result.stats, lineups },
   }).eq('id', fixtureId);
 
   // События
@@ -120,6 +121,41 @@ export async function simulateFixture(admin: Admin, fixture: {
   const away = await buildTeam(admin, fixture.away_club_id);
   const result = simulateMatch(home, away, seed);
   await admin.from('fixtures').update({ seed }).eq('id', fixture.id);
-  await persistResult(admin, fixture.id, fixture.season_id, fixture.home_club_id, fixture.away_club_id, result);
+
+  // Снимок расстановок для точного повтора (координаты из схем)
+  const lineups = await buildLineupSnapshot(admin, fixture.home_club_id, fixture.away_club_id, home, away);
+  await persistResult(admin, fixture.id, fixture.season_id, fixture.home_club_id, fixture.away_club_id, result, lineups);
   return result;
+}
+
+// Собрать позиционированные составы (name + x,y) из схем клубов
+async function buildLineupSnapshot(
+  admin: Admin, homeId: string, awayId: string,
+  home: { starters: { name: string; slot: string | null; position: string }[] },
+  away: { starters: { name: string; slot: string | null; position: string }[] }
+) {
+  const { data: tacticsRows } = await admin
+    .from('tactics').select('club_id, formation_id').in('club_id', [homeId, awayId]);
+  const formIdByClub = new Map((tacticsRows ?? []).map((t) => [t.club_id, t.formation_id]));
+  const { data: formations } = await admin.from('formations').select('id, slots');
+  const slotsByForm = new Map((formations ?? []).map((f) => [f.id, f.slots as { slot: string; x: number; y: number }[]]));
+
+  const positioned = (clubId: string, starters: { name: string; slot: string | null; position: string }[]) => {
+    const slots = slotsByForm.get(formIdByClub.get(clubId) ?? '4-4-2') ?? [];
+    const coordBySlot = new Map(slots.map((s) => [s.slot, { x: s.x, y: s.y }]));
+    const usedSlots = new Set<string>();
+    return starters.map((p, i) => {
+      let c = p.slot ? coordBySlot.get(p.slot) : undefined;
+      if (!c) { // резерв: первая свободная координата схемы
+        const free = slots.find((s) => !usedSlots.has(s.slot));
+        if (free) { usedSlots.add(free.slot); c = { x: free.x, y: free.y }; }
+      } else usedSlots.add(p.slot!);
+      return { name: p.name.split(' ').slice(-1)[0], x: c?.x ?? 0.1 + (i % 5) * 0.15, y: c?.y ?? 0.5, position: p.position };
+    });
+  };
+
+  return {
+    home: { players: positioned(homeId, home.starters) },
+    away: { players: positioned(awayId, away.starters) },
+  };
 }
