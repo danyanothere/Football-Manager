@@ -1,10 +1,51 @@
 // Серверный модуль лиги: сезоны, клубы-боты, генерация расписания.
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { generateSquad } from './generate';
 import type { PositionType } from './types';
 
 type Admin = ReturnType<typeof createAdminClient>;
+
+const STARTER_SLOTS = ['GK', 'D1', 'D2', 'D3', 'D4', 'M1', 'M2', 'M3', 'M4', 'F1', 'F2'];
+const SLOT_POS: Record<string, PositionType> = {
+  GK: 'GK', D1: 'DEF', D2: 'DEF', D3: 'DEF', D4: 'DEF',
+  M1: 'MID', M2: 'MID', M3: 'MID', M4: 'MID', F1: 'FWD', F2: 'FWD',
+};
+
+// Набрать состав клуба из НАСТОЯЩИХ свободных агентов (из датасета).
+// Забирает по позициям 2 GK / 7 DEF / 7 MID / 4 FWD и строит расстановку.
+export async function claimRealSquad(admin: Admin, clubId: string) {
+  const plan: { pos: PositionType; count: number }[] = [
+    { pos: 'GK', count: 2 }, { pos: 'DEF', count: 7 }, { pos: 'MID', count: 7 }, { pos: 'FWD', count: 4 },
+  ];
+  const chosen: { id: string; position: PositionType }[] = [];
+  for (const line of plan) {
+    // Берём случайных свободных агентов нужной позиции (разброс по рейтингу)
+    const { data } = await admin
+      .from('players').select('id, position')
+      .is('club_id', null).eq('position', line.pos)
+      .order('market_value', { ascending: false })
+      .limit(120);
+    const pool = (data ?? []);
+    // перемешиваем и берём count
+    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    chosen.push(...pool.slice(0, line.count).map((p) => ({ id: p.id, position: p.position as PositionType })));
+  }
+  if (chosen.length) {
+    await admin.from('players').update({ club_id: clubId }).in('id', chosen.map((c) => c.id));
+  }
+
+  // Расстановка: основа по слотам, остальные на скамейку
+  const used = new Set<string>();
+  const lineup: { club_id: string; player_id: string; slot: string | null; is_starter: boolean; order_no: number }[] = [];
+  for (const slot of STARTER_SLOTS) {
+    const need = SLOT_POS[slot];
+    const p = chosen.find((c) => c.position === need && !used.has(c.id));
+    if (p) { used.add(p.id); lineup.push({ club_id: clubId, player_id: p.id, slot, is_starter: true, order_no: 0 }); }
+  }
+  let bench = 0;
+  for (const c of chosen) if (!used.has(c.id)) lineup.push({ club_id: clubId, player_id: c.id, slot: null, is_starter: false, order_no: bench++ });
+  if (lineup.length) await admin.from('lineup_slots').insert(lineup);
+}
 
 // Гарантировать текущий сезон (создаёт лигу+сезон при отсутствии)
 export async function ensureSeason(admin: Admin): Promise<string> {
@@ -22,28 +63,14 @@ export async function createBotClub(admin: Admin, nameHint?: string): Promise<st
   const name = nameHint ?? BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)];
   const short = (name.split(' ')[1] ?? name).slice(0, 3).toUpperCase();
 
+  const palette = [['#f59e0b', '#111827'], ['#45a3ff', '#0b1220'], ['#ff6374', '#160a0d'], ['#a78bfa', '#160f24'], ['#22d3ee', '#07171a']];
+  const [primary, secondary] = palette[Math.floor(Math.random() * palette.length)];
   const { data: club } = await admin.from('clubs')
-    .insert({ owner_id: null, is_bot: true, name, short_name: short, primary_color: '#f59e0b', secondary_color: '#111827' })
+    .insert({ owner_id: null, is_bot: true, name, short_name: short, primary_color: primary, secondary_color: secondary })
     .select().single();
 
-  const squad = generateSquad().map((p) => ({ ...p, club_id: club!.id }));
-  const { data: players } = await admin.from('players').insert(squad).select();
   await admin.from('tactics').insert({ club_id: club!.id, formation_id: '4-4-2', style: 'quick_attack' });
-
-  const starterSlots = ['GK', 'D1', 'D2', 'D3', 'D4', 'M1', 'M2', 'M3', 'M4', 'F1', 'F2'];
-  const slotPos: Record<string, PositionType> = {
-    GK: 'GK', D1: 'DEF', D2: 'DEF', D3: 'DEF', D4: 'DEF',
-    M1: 'MID', M2: 'MID', M3: 'MID', M4: 'MID', F1: 'FWD', F2: 'FWD',
-  };
-  const used = new Set<string>();
-  const lineup: { club_id: string; player_id: string; slot: string | null; is_starter: boolean; order_no: number }[] = [];
-  for (const slot of starterSlots) {
-    const p = (players ?? []).find((pl) => pl.position === slotPos[slot] && !used.has(pl.id));
-    if (p) { used.add(p.id); lineup.push({ club_id: club!.id, player_id: p.id, slot, is_starter: true, order_no: 0 }); }
-  }
-  let bench = 0;
-  for (const p of players ?? []) if (!used.has(p.id)) lineup.push({ club_id: club!.id, player_id: p.id, slot: null, is_starter: false, order_no: bench++ });
-  await admin.from('lineup_slots').insert(lineup);
+  await claimRealSquad(admin, club!.id); // состав из реальных игроков
 
   return club!.id;
 }

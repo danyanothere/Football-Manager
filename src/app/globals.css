@@ -5,31 +5,39 @@
    ============================================================ */
 :root {
   /* Поверхности */
-  --bg: #08110e;
-  --surface: #0d1813;        /* карточки */
-  --surface-2: #111f19;      /* вторичная поверхность */
-  --surface-hover: #16271f;  /* hover */
+  --bg: #080b0a;
+  --sidebar: #0b100e;
+  --surface: #0f1512;        /* секции / карточки */
+  --surface-2: #131b17;      /* elevated */
+  --surface-hover: #18231d;  /* hover */
 
   /* Границы */
   --border: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.11);
 
   /* Текст */
-  --text-primary: #f2f6f3;
-  --text-secondary: #96a69e;
-  --text-muted: #66776f;
+  --text-primary: #f4f7f5;
+  --text-secondary: #a2aea7;
+  --text-muted: #66736c;
 
   /* Акцент */
-  --accent: #19e68c;
-  --accent-hover: #2af59b;
-  --accent-deep: #12b877;
-  --accent-soft: rgba(25, 230, 140, 0.10);
-  --accent-border: rgba(25, 230, 140, 0.35);
+  --accent: #29e68c;
+  --accent-hover: #3ff0a0;
+  --accent-deep: #16c274;
+  --accent-soft: rgba(41, 230, 140, 0.10);
+  --accent-border: rgba(41, 230, 140, 0.32);
   --accent-ink: #04140c;
 
-  /* Семантика */
-  --danger: #f4557a;
-  --warn: #f2b34e;
+  /* Семантика / позиции */
+  --blue: #45a3ff;
+  --amber: #f2b84b;
+  --red: #ff6374;
+  --danger: #ff6374;
+  --warn: #f2b84b;
+  --pos-gk: #f2b84b;
+  --pos-def: #45a3ff;
+  --pos-mid: #29e68c;
+  --pos-fwd: #ff6374;
 
   /* Поле */
   --pitch-a: #195b38;
@@ -66,8 +74,7 @@
    ============================================================ */
 body {
   background:
-    radial-gradient(1200px 640px at 50% -12%, rgba(25, 230, 140, 0.06), transparent 62%),
-    radial-gradient(900px 620px at 100% 0%, rgba(25, 230, 140, 0.035), transparent 58%),
+    radial-gradient(circle at 50% -20%, rgba(41, 180, 105, 0.06), transparent 42%),
     var(--bg);
   color: var(--text-primary);
   font-family: var(--font-body);
@@ -76,22 +83,27 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-h1, h2, h3, h4 {
-  font-family: var(--font-display);
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--text-primary);
-}
+h1, h2, h3, h4 { font-family: var(--font-display); color: var(--text-primary); }
+h1 { font-size: 32px; font-weight: 700; letter-spacing: -0.035em; line-height: 1.1; }
+h2 { font-size: 21px; font-weight: 700; letter-spacing: -0.02em; }
+h3 { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
 
 .eyebrow {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-secondary);
-  font-weight: 600;
+  font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em;
+  color: var(--text-muted); font-weight: 600;
 }
 
-.tabular { font-variant-numeric: tabular-nums; }
+.tabular, .stat-num { font-variant-numeric: tabular-nums; }
+.stat-num { font-family: var(--font-display); font-weight: 700; letter-spacing: -0.02em; }
+
+/* Контейнер приложения */
+.app-content { width: 100%; max-width: 1520px; margin: 0 auto; padding: 30px 40px 64px; }
+@media (max-width: 720px) { .app-content { padding: 20px 16px 48px; } }
+
+/* Разделители и строки-таблицы */
+.divider { height: 1px; background: var(--border); }
+.data-row { transition: background-color 140ms ease; }
+.data-row:hover { background: var(--surface-hover); }
 
 .score-num {
   font-family: var(--font-display);

@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { PageHeader } from '@/components/ui';
 
 export default async function TablePage() {
   const supabase = await createClient();
@@ -21,59 +22,67 @@ export default async function TablePage() {
     b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf
   );
 
+  const th = 'eyebrow font-semibold py-3 px-2.5 text-center';
+  const td = 'py-3 px-2.5 text-center tabular';
+
   return (
-    <div className="max-w-3xl mx-auto px-4 md:px-8 py-6 md:py-8">
-      <h1 className="font-display text-3xl font-semibold mb-5">
-        Таблица{season ? ` · сезон ${season.number}` : ''}
-      </h1>
-      <div>
-        {table.length === 0 ? (
-          <p className="text-[var(--muted)] text-sm">Пока нет сыгранных матчей. Сыграй первый матч!</p>
-        ) : (
-          <div className="overflow-x-auto rounded-xl border border-white/10">
-            <table className="w-full text-sm">
-              <thead className="bg-[#12211a] text-[#8fb59d] text-xs uppercase">
-                <tr>
-                  <th className="text-left px-3 py-2 font-medium">#</th>
-                  <th className="text-left px-3 py-2 font-medium">Клуб</th>
-                  <th className="px-2 py-2 font-medium" title="Игры">И</th>
-                  <th className="px-2 py-2 font-medium" title="Победы">В</th>
-                  <th className="px-2 py-2 font-medium" title="Ничьи">Н</th>
-                  <th className="px-2 py-2 font-medium" title="Поражения">П</th>
-                  <th className="px-2 py-2 font-medium" title="Забито-Пропущено">З-П</th>
-                  <th className="px-2 py-2 font-medium" title="Разница">±</th>
-                  <th className="px-2 py-2 font-medium" title="Очки">О</th>
-                </tr>
-              </thead>
-              <tbody>
-                {table.map((r, i) => {
-                  const c = r.clubs as unknown as { name: string; short_name: string; primary_color: string; secondary_color: string };
-                  const mine = r.club_id === club.id;
-                  const diff = r.gf - r.ga;
-                  return (
-                    <tr key={r.club_id} className={`border-t border-white/5 ${mine ? 'bg-emerald-500/10' : 'hover:bg-white/5'}`}>
-                      <td className="px-3 py-2 text-[#8fb59d] tabular-nums">{i + 1}</td>
-                      <td className="px-3 py-2">
-                        <span className="inline-flex items-center gap-2">
-                          <span className="w-6 h-6 rounded grid place-items-center text-[10px] font-bold" style={{ background: c.primary_color, color: c.secondary_color }}>{c.short_name}</span>
-                          {c.name}{mine && <span className="text-[10px] text-emerald-400">(ты)</span>}
-                        </span>
-                      </td>
-                      <td className="px-2 py-2 text-center tabular-nums">{r.played}</td>
-                      <td className="px-2 py-2 text-center tabular-nums">{r.won}</td>
-                      <td className="px-2 py-2 text-center tabular-nums">{r.drawn}</td>
-                      <td className="px-2 py-2 text-center tabular-nums">{r.lost}</td>
-                      <td className="px-2 py-2 text-center tabular-nums text-[#8fb59d]">{r.gf}-{r.ga}</td>
-                      <td className="px-2 py-2 text-center tabular-nums">{diff > 0 ? `+${diff}` : diff}</td>
-                      <td className="px-2 py-2 text-center tabular-nums font-bold">{r.points}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+    <div className="app-content max-w-[1120px]">
+      <PageHeader title="Турнирная таблица" subtitle={season ? `Сезон ${season.number}` : 'Сезон ещё не начат'} />
+
+      {table.length === 0 ? (
+        <p className="text-[var(--text-muted)] text-sm py-6">Пока нет сыгранных матчей. Запусти сезон в Матч-центре.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse">
+            <thead>
+              <tr className="border-b border-[var(--border)]">
+                <th className={`${th} w-10`}>#</th>
+                <th className="eyebrow font-semibold py-3 px-2.5 text-left">Клуб</th>
+                <th className={th} title="Игры">И</th>
+                <th className={th} title="Победы">В</th>
+                <th className={th} title="Ничьи">Н</th>
+                <th className={th} title="Поражения">П</th>
+                <th className={th} title="Забито">ЗМ</th>
+                <th className={th} title="Пропущено">ПМ</th>
+                <th className={th} title="Разница мячей">РМ</th>
+                <th className={`${th} text-[var(--text-secondary)]`} title="Очки">О</th>
+              </tr>
+            </thead>
+            <tbody>
+              {table.map((r, i) => {
+                const c = r.clubs as unknown as { name: string; short_name: string; primary_color: string; secondary_color: string };
+                const mine = r.club_id === club.id;
+                const diff = r.gf - r.ga;
+                return (
+                  <tr key={r.club_id}
+                    className="data-row border-b border-[var(--border)] relative"
+                    style={mine ? { background: 'var(--accent-soft)' } : undefined}>
+                    <td className={`${td} text-[var(--text-muted)] relative`}>
+                      {mine && <span className="absolute left-0 top-1/2 -translate-y-1/2 h-6 w-[3px] rounded-full bg-[var(--accent)]" />}
+                      {i + 1}
+                    </td>
+                    <td className="py-3 px-2.5 text-left">
+                      <span className="inline-flex items-center gap-2.5">
+                        <span className="w-7 h-7 rounded-lg grid place-items-center text-[11px] font-bold shrink-0" style={{ background: c.primary_color, color: c.secondary_color }}>{c.short_name}</span>
+                        <span className="font-medium">{c.name}</span>
+                        {mine && <span className="text-[10px] text-[var(--accent)] font-semibold uppercase tracking-wide">вы</span>}
+                      </span>
+                    </td>
+                    <td className={`${td} text-[var(--text-secondary)]`}>{r.played}</td>
+                    <td className={td}>{r.won}</td>
+                    <td className={td}>{r.drawn}</td>
+                    <td className={td}>{r.lost}</td>
+                    <td className={`${td} text-[var(--text-secondary)]`}>{r.gf}</td>
+                    <td className={`${td} text-[var(--text-secondary)]`}>{r.ga}</td>
+                    <td className={td}>{diff > 0 ? `+${diff}` : diff}</td>
+                    <td className={`${td} stat-num text-[var(--text-primary)] text-base`}>{r.points}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

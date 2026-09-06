@@ -3,56 +3,46 @@
 import { useState } from 'react';
 import { overall, type Player } from '@/lib/game/types';
 import PlayerProfileModal, { type PlayerStats } from './PlayerProfileModal';
+import { PlayerIdentity, PositionBadge, Rating, MoneyValue } from './ui';
 
-const POS_LABEL: Record<string, string> = { GK: 'ВРТ', DEF: 'ЗАЩ', MID: 'ПЗЩ', FWD: 'НАП' };
-const POS_COLOR: Record<string, string> = {
-  GK: 'bg-amber-500/20 text-amber-300',
-  DEF: 'bg-sky-500/20 text-sky-300',
-  MID: 'bg-emerald-500/20 text-emerald-300',
-  FWD: 'bg-rose-500/20 text-rose-300',
-};
+function StatusPill({ p }: { p: Player }) {
+  if (p.is_injured) return <span className="inline-flex items-center gap-1.5 text-xs text-[var(--red)]"><span className="w-1.5 h-1.5 rounded-full bg-[var(--red)]" />Травма</span>;
+  const good = p.stamina >= 80;
+  const color = good ? 'var(--accent)' : p.stamina >= 55 ? 'var(--amber)' : 'var(--red)';
+  return <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]"><span className="w-1.5 h-1.5 rounded-full" style={{ background: color }} />{good ? 'В форме' : p.stamina >= 55 ? 'Норма' : 'Устал'}</span>;
+}
 
 export default function SquadTable({
-  players,
-  statsById,
-}: {
-  players: Player[];
-  statsById: Record<string, PlayerStats>;
-}) {
+  players, statsById,
+}: { players: Player[]; statsById: Record<string, PlayerStats> }) {
   const [selected, setSelected] = useState<Player | null>(null);
 
   return (
     <>
-      <div className="overflow-x-auto rounded-xl border border-white/10">
-        <table className="w-full text-sm">
-          <thead className="bg-[#12211a] text-[#8fb59d] text-xs uppercase">
-            <tr>
-              <th className="text-left px-3 py-2 font-medium">Игрок</th>
-              <th className="px-3 py-2 font-medium">Поз</th>
-              <th className="px-3 py-2 font-medium">Возр</th>
-              <th className="px-3 py-2 font-medium">OVR</th>
-              <th className="px-3 py-2 font-medium">Цена</th>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse">
+          <thead>
+            <tr className="text-left border-b border-[var(--border)]">
+              <th className="eyebrow font-semibold py-2.5 pl-2 pr-3">Игрок</th>
+              <th className="eyebrow font-semibold py-2.5 px-3">Поз</th>
+              <th className="eyebrow font-semibold py-2.5 px-3 text-center">Возраст</th>
+              <th className="eyebrow font-semibold py-2.5 px-3 text-center">OVR</th>
+              <th className="eyebrow font-semibold py-2.5 px-3">Статус</th>
+              <th className="eyebrow font-semibold py-2.5 px-3 text-right pr-2">Стоимость</th>
             </tr>
           </thead>
           <tbody>
             {players.map((p) => (
-              <tr
-                key={p.id}
-                onClick={() => setSelected(p)}
-                className="border-t border-white/5 hover:bg-white/5 cursor-pointer"
-              >
-                <td className="px-3 py-2">
-                  {p.first_name} {p.last_name}
-                  {p.is_injured && <span className="ml-2 text-[10px] text-red-300">травма</span>}
+              <tr key={p.id} onClick={() => setSelected(p)}
+                className="data-row border-b border-[var(--border)] cursor-pointer">
+                <td className="py-2.5 pl-2 pr-3">
+                  <PlayerIdentity name={`${p.first_name} ${p.last_name}`} position={p.position} sub={`${p.age} лет`} />
                 </td>
-                <td className="px-3 py-2 text-center">
-                  <span className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold ${POS_COLOR[p.position]}`}>
-                    {POS_LABEL[p.position]}
-                  </span>
-                </td>
-                <td className="px-3 py-2 text-center tabular-nums text-[#8fb59d]">{p.age}</td>
-                <td className="px-3 py-2 text-center tabular-nums font-bold">{overall(p)}</td>
-                <td className="px-3 py-2 text-center tabular-nums text-[#8fb59d]">€{Number(p.market_value).toLocaleString('ru-RU')}</td>
+                <td className="py-2.5 px-3"><PositionBadge position={p.position} /></td>
+                <td className="py-2.5 px-3 text-center tabular text-[var(--text-secondary)]">{p.age}</td>
+                <td className="py-2.5 px-3"><div className="flex justify-center"><Rating value={overall(p)} /></div></td>
+                <td className="py-2.5 px-3"><StatusPill p={p} /></td>
+                <td className="py-2.5 px-3 text-right pr-2 tabular text-[var(--text-secondary)]"><MoneyValue value={p.market_value} /></td>
               </tr>
             ))}
           </tbody>
@@ -60,11 +50,7 @@ export default function SquadTable({
       </div>
 
       {selected && (
-        <PlayerProfileModal
-          player={selected}
-          stats={statsById[selected.id] ?? null}
-          onClose={() => setSelected(null)}
-        />
+        <PlayerProfileModal player={selected} stats={statsById[selected.id] ?? null} onClose={() => setSelected(null)} />
       )}
     </>
   );

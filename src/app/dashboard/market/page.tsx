@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { overall, type Player } from '@/lib/game/types';
-import { buyPlayer, sellPlayer, ensureFreeAgents } from './actions';
+import { buyPlayer, sellPlayer } from './actions';
 
 const POS_LABEL: Record<string, string> = { GK: 'ВРТ', DEF: 'ЗАЩ', MID: 'ПЗЩ', FWD: 'НАП' };
 const POS_COLOR: Record<string, string> = {
@@ -12,7 +12,6 @@ const money = (n: number) => '€' + Number(n).toLocaleString('ru-RU');
 
 export default async function MarketPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
-  await ensureFreeAgents(24);
 
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();

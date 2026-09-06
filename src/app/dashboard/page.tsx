@@ -4,6 +4,7 @@ import { createClub } from './actions';
 import { overall, type Player } from '@/lib/game/types';
 import SquadTable from '@/components/SquadTable';
 import ColorKitPicker from '@/components/ColorKitPicker';
+import { PageHeader, StatStrip, MoneyValue, formatMoney } from '@/components/ui';
 import type { PlayerStats } from '@/components/PlayerProfileModal';
 
 export default async function Dashboard({
@@ -71,14 +72,24 @@ export default async function Dashboard({
   const statsById: Record<string, PlayerStats> = {};
   for (const r of statsRows ?? []) statsById[r.player_id] = r as PlayerStats;
 
+  // Сводка
+  const avgOvr = squad.length ? (squad.reduce((s, p) => s + overall(p), 0) / squad.length) : 0;
+  const avgAge = squad.length ? (squad.reduce((s, p) => s + p.age, 0) / squad.length) : 0;
+  const squadValue = squad.reduce((s, p) => s + Number(p.market_value), 0);
+
   return (
-    <div className="max-w-5xl mx-auto px-4 md:px-8 py-6 md:py-8">
-      <div className="flex items-end justify-between mb-5">
-        <div>
-          <h1 className="font-display text-3xl font-semibold">Состав</h1>
-          <p className="text-sm text-[var(--muted)]">{squad.length} игроков · нажми на игрока для профиля</p>
-        </div>
-      </div>
+    <div className="app-content">
+      <PageHeader
+        title="Состав"
+        subtitle={<>{squad.length} игроков · средний рейтинг <span className="text-[var(--text-secondary)] font-semibold">{avgOvr.toFixed(1)}</span></>}
+        right={<div className="text-right"><div className="eyebrow">Бюджет</div><div className="stat-num text-lg text-[var(--accent)]">{formatMoney(club.budget)}</div></div>}
+      />
+      <StatStrip items={[
+        { value: squad.length, label: 'Игроков' },
+        { value: avgOvr.toFixed(1), label: 'Средний OVR', accent: true },
+        { value: avgAge.toFixed(1), label: 'Средний возраст' },
+        { value: <MoneyValue value={squadValue} />, label: 'Стоимость состава' },
+      ]} />
       <SquadTable players={squad} statsById={statsById} />
     </div>
   );

@@ -30,9 +30,9 @@ export default function Sidebar({ club }: { club: Club | null }) {
     exact ? pathname === href : pathname === href || pathname.startsWith(href + '/');
 
   const brandLogo = (
-    <div className="flex items-center gap-2.5 px-5 pt-5 pb-4">
-      <Image src="/img/logo.png" alt="ClubSync" width={34} height={34} className="rounded-md object-contain" />
-      <span className="font-display text-[15px] font-extrabold tracking-tight">
+    <div className="flex items-center gap-3 px-5 pt-5 pb-4">
+      <Image src="/img/logo.png" alt="ClubSync" width={36} height={36} className="rounded-lg object-contain" />
+      <span className="font-display text-[17px] font-extrabold tracking-tight">
         Club<span className="text-[var(--accent)]">Sync</span>
       </span>
     </div>
@@ -97,7 +97,7 @@ export default function Sidebar({ club }: { club: Club | null }) {
 
       <aside className={`
         fixed md:sticky top-0 z-50 md:z-auto h-screen w-64 shrink-0
-        bg-[var(--surface)] border-r border-[var(--border)] flex flex-col
+        bg-[var(--sidebar)] border-r border-[var(--border)] flex flex-col
         transition-transform duration-200
         ${open ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}
       `}>

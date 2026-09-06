@@ -2,6 +2,17 @@ import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { playFriendly, startSeason } from './actions';
+import { PageHeader } from '@/components/ui';
+import { Swords, CalendarDays, ChevronRight } from 'lucide-react';
+
+function Crest({ short, primary, secondary, size = 56 }: { short: string; primary: string; secondary: string; size?: number }) {
+  return (
+    <div className="rounded-2xl grid place-items-center font-extrabold shrink-0"
+      style={{ width: size, height: size, fontSize: size * 0.32, background: primary, color: secondary }}>
+      {short}
+    </div>
+  );
+}
 
 export default async function MatchLobby() {
   const supabase = await createClient();
@@ -10,89 +21,92 @@ export default async function MatchLobby() {
   const { data: club } = await supabase.from('clubs').select('*').eq('owner_id', user.id).maybeSingle();
   if (!club) redirect('/dashboard');
 
-  // Последние сыгранные матчи
+  const sel = 'id, home_score, away_score, created_at, home:home_club_id(name, short_name, primary_color, secondary_color), away:away_club_id(name, short_name, primary_color, secondary_color)';
   const { data: recent } = await supabase
-    .from('fixtures')
-    .select('id, home_score, away_score, home:home_club_id(name), away:away_club_id(name), created_at')
+    .from('fixtures').select(sel)
     .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
-    .eq('status', 'finished')
-    .order('created_at', { ascending: false })
-    .limit(5);
+    .eq('status', 'finished').order('created_at', { ascending: false }).limit(8);
 
-  // Ближайшие запланированные матчи (запустит планировщик)
   const { data: upcoming } = await supabase
     .from('fixtures')
-    .select('id, scheduled_at, round, home:home_club_id(name, short_name), away:away_club_id(name, short_name)')
+    .select('id, scheduled_at, home:home_club_id(name, short_name, primary_color, secondary_color), away:away_club_id(name, short_name, primary_color, secondary_color)')
     .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
-    .eq('status', 'scheduled')
-    .order('scheduled_at', { ascending: true })
-    .limit(6);
+    .eq('status', 'scheduled').order('scheduled_at', { ascending: true }).limit(1);
+
+  const next = upcoming?.[0];
+  const nextOpp = next ? ((next.home as unknown as { short_name: string }).short_name === club.short_name ? next.away : next.home) as unknown as { name: string; short_name: string; primary_color: string; secondary_color: string } : null;
 
   return (
-    <div className="max-w-2xl mx-auto px-4 md:px-8 py-6 md:py-8">
-      <h1 className="font-display text-3xl font-semibold mb-5">Матч</h1>
-      <div>
-        <div className="text-center bg-gradient-to-b from-[var(--bg-card)] to-[var(--bg-elev)] border border-[var(--line)] rounded-2xl p-8 mb-6">
-          <div className="text-4xl mb-3">⚽</div>
-          <h2 className="text-xl font-bold mb-1">Товарищеский матч</h2>
-          <p className="text-sm text-[#8fb59d] mb-6">Твоя тактика и состав против клуба-соперника. Матч симулируется на сервере.</p>
-          <div className="flex flex-wrap gap-3 justify-center">
-            <form action={playFriendly}>
-              <button className="rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07120b] font-semibold px-6 py-3 text-sm transition">
-                Быстрый матч →
-              </button>
-            </form>
-            <form action={startSeason}>
-              <button className="rounded-lg bg-[#0d160f] border border-emerald-500/40 hover:border-emerald-400 text-emerald-300 font-semibold px-6 py-3 text-sm transition">
-                Запустить сезон 🗓️
-              </button>
-            </form>
-          </div>
-          <p className="text-[11px] text-[#8fb59d] mt-3">«Запустить сезон» создаёт расписание — матчи сыграются <b>сами</b> по времени, даже если закрыть браузер.</p>
+    <div className="app-content">
+      <PageHeader title="Матч-центр" subtitle="Проведи товарищеский матч или запусти сезон" />
+
+      {/* Hero VS */}
+      <div className="rounded-[var(--radius-lg)] border border-[var(--border)] overflow-hidden mb-8"
+        style={{ background: 'linear-gradient(160deg, var(--surface-2), var(--surface))' }}>
+        <div className="px-6 py-3 border-b border-[var(--border)] flex items-center gap-2">
+          <Swords size={15} className="text-[var(--accent)]" />
+          <span className="eyebrow">{next ? 'Следующий матч' : 'Товарищеский матч'}</span>
         </div>
-
-        {upcoming && upcoming.length > 0 && (
-          <div className="mb-6">
-            <h3 className="text-xs uppercase tracking-wider text-[#8fb59d] mb-2">Ближайшие матчи</h3>
-            <ul className="space-y-1.5">
-              {upcoming.map((f) => {
-                const h = f.home as unknown as { name: string; short_name: string };
-                const a = f.away as unknown as { name: string; short_name: string };
-                const when = new Date(f.scheduled_at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-                return (
-                  <li key={f.id} className="flex items-center justify-between rounded-lg bg-[#12211a] border border-white/5 px-4 py-2.5 text-sm">
-                    <span className="truncate flex-1">{h.name}</span>
-                    <span className="text-[#8fb59d] text-xs px-3">{when}</span>
-                    <span className="truncate flex-1 text-right">{a.name}</span>
-                  </li>
-                );
-              })}
-            </ul>
+        <div className="px-8 py-9 grid grid-cols-[1fr_auto_1fr] items-center gap-6">
+          <div className="flex flex-col items-center gap-3 text-center">
+            <Crest short={club.short_name} primary={club.primary_color} secondary={club.secondary_color} size={64} />
+            <div className="font-semibold">{club.name}</div>
           </div>
-        )}
-
-        {recent && recent.length > 0 && (
-          <>
-            <h3 className="text-xs uppercase tracking-wider text-[#8fb59d] mb-2">Последние матчи</h3>
-            <ul className="space-y-1.5">
-              {recent.map((f) => {
-                const h = f.home as unknown as { name: string };
-                const a = f.away as unknown as { name: string };
-                return (
-                  <li key={f.id}>
-                    <Link href={`/dashboard/match/${f.id}`}
-                      className="flex items-center justify-between rounded-lg bg-[#12211a] border border-white/5 px-4 py-2.5 text-sm hover:border-emerald-500/40">
-                      <span className="truncate">{h.name}</span>
-                      <span className="font-bold tabular-nums px-3">{f.home_score} : {f.away_score}</span>
-                      <span className="truncate text-right">{a.name}</span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </>
-        )}
+          <div className="text-center">
+            <div className="stat-num text-3xl text-[var(--text-muted)] tracking-widest">VS</div>
+          </div>
+          <div className="flex flex-col items-center gap-3 text-center">
+            {nextOpp ? (
+              <>
+                <Crest short={nextOpp.short_name} primary={nextOpp.primary_color} secondary={nextOpp.secondary_color} size={64} />
+                <div className="font-semibold">{nextOpp.name}</div>
+              </>
+            ) : (
+              <>
+                <div className="rounded-2xl grid place-items-center border border-dashed border-[var(--border-strong)] text-[var(--text-muted)]" style={{ width: 64, height: 64 }}>?</div>
+                <div className="font-semibold text-[var(--text-secondary)]">Случайный соперник</div>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="px-8 pb-8 flex flex-wrap gap-3 justify-center">
+          <form action={playFriendly}><button className="btn btn-primary">Провести матч</button></form>
+          <form action={startSeason}><button className="btn btn-secondary"><CalendarDays size={16} /> Запустить сезон</button></form>
+        </div>
       </div>
+
+      {/* Recent */}
+      <SectionTitle>Последние матчи</SectionTitle>
+      {(!recent || recent.length === 0) ? (
+        <p className="text-[var(--text-muted)] text-sm py-6">Пока нет сыгранных матчей. Проведи первый матч выше.</p>
+      ) : (
+        <div className="divide-y divide-[var(--border)]">
+          {recent.map((f) => {
+            const h = f.home as unknown as { name: string; short_name: string; primary_color: string; secondary_color: string };
+            const a = f.away as unknown as { name: string; short_name: string; primary_color: string; secondary_color: string };
+            const win = (f.home_score !== f.away_score);
+            return (
+              <Link key={f.id} href={`/dashboard/match/${f.id}`}
+                className="data-row flex items-center gap-4 py-3 px-2 rounded-lg">
+                <div className="flex items-center gap-2.5 flex-1 justify-end min-w-0">
+                  <span className="font-medium truncate text-right">{h.name}</span>
+                  <Crest short={h.short_name} primary={h.primary_color} secondary={h.secondary_color} size={30} />
+                </div>
+                <div className="stat-num text-lg tabular px-3 min-w-[72px] text-center">{f.home_score} : {f.away_score}</div>
+                <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                  <Crest short={a.short_name} primary={a.primary_color} secondary={a.secondary_color} size={30} />
+                  <span className="font-medium truncate">{a.name}</span>
+                </div>
+                <ChevronRight size={16} className="text-[var(--text-muted)] shrink-0" />
+              </Link>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
+}
+
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return <h3 className="mb-2">{children}</h3>;
 }

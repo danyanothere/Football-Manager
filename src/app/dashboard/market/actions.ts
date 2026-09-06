@@ -4,7 +4,6 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { generateFreeAgents } from '@/lib/game/generate';
 
 async function me() {
   const supabase = await createClient();
@@ -15,13 +14,9 @@ async function me() {
   return { club };
 }
 
-// Поддерживать наличие свободных агентов на рынке
-export async function ensureFreeAgents(min = 24) {
-  const admin = createAdminClient();
-  const { count } = await admin.from('players').select('id', { count: 'exact', head: true }).is('club_id', null);
-  if ((count ?? 0) >= min) return;
-  const toMake = min - (count ?? 0);
-  await admin.from('players').insert(generateFreeAgents(toMake).map((p) => ({ ...p, club_id: null })));
+// Рынок наполняется реальными игроками из датасета — фейков не создаём.
+export async function ensureFreeAgents() {
+  return;
 }
 
 export async function buyPlayer(formData: FormData) {
