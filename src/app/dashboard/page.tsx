@@ -100,6 +100,7 @@ export default async function Dashboard({
               <Link href="/dashboard" className="px-3 py-1.5 rounded-lg bg-white/10 text-white">Состав</Link>
               <Link href="/dashboard/tactics" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Тактика</Link>
               <Link href="/dashboard/match" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Матч</Link>
+              <Link href="/dashboard/table" className="px-3 py-1.5 rounded-lg text-[#8fb59d] hover:text-white hover:bg-white/5">Таблица</Link>
             </nav>
             <form action={signOut}>
               <button className="text-xs text-[#8fb59d] hover:text-white border border-white/10 rounded-lg px-3 py-1.5">Выйти</button>
