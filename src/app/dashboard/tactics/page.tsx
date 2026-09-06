@@ -15,7 +15,7 @@ export default async function TacticsPage() {
   if (!club) redirect('/dashboard');
 
   const [{ data: formations }, { data: tactics }, { data: lineup }] = await Promise.all([
-    supabase.from('formations').select('*'),
+    supabase.from('formations').select('*').order('id'),
     supabase.from('tactics').select('*').eq('club_id', club.id).maybeSingle(),
     supabase
       .from('lineup_slots')

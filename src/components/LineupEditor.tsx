@@ -19,7 +19,7 @@ export default function LineupEditor({ starters, bench }: { starters: LP[]; benc
       className={`w-full flex items-center gap-2 rounded-lg px-3 py-2 text-sm border text-left transition ${
         selected ? 'border-emerald-400 bg-emerald-500/15' : 'border-white/5 bg-[#12211a] hover:border-white/20'
       }`}>
-      <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${POS_COLOR[p.position]}`}>{p.slot ?? p.position}</span>
+      <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${POS_COLOR[p.position]}`}>{p.position}</span>
       <span className="flex-1 truncate">{p.name}</span>
       {tag && <span className="text-[10px] text-[#8fb59d]">{tag}</span>}
       <span className="font-bold tabular-nums">{p.ovr}</span>

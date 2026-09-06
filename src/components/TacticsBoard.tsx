@@ -6,7 +6,7 @@ import PlayerProfileModal, { type PlayerStats } from './PlayerProfileModal';
 import { saveTactics } from '@/app/dashboard/tactics/actions';
 import type { Player, PositionType, TacticStyle } from '@/lib/game/types';
 
-type FormationSlot = { slot: string; x: number; y: number };
+type FormationSlot = { slot: string; x: number; y: number; pos?: PositionType };
 export type Formation = { id: string; name: string; slots: FormationSlot[] };
 export type Starter = { player_id: string; name: string; label: string; position: PositionType };
 
@@ -66,7 +66,7 @@ export default function TacticsBoard({
     const used = new Set<string>();
     const pool = [...starters];
     return formation.slots.map((s) => {
-      const need = SLOT_POSITION[s.slot];
+      const need = s.pos ?? SLOT_POSITION[s.slot];
       let idx = pool.findIndex((p) => !used.has(p.player_id) && p.position === need);
       if (idx === -1) idx = pool.findIndex((p) => !used.has(p.player_id));
       const p = idx >= 0 ? pool[idx] : undefined;
@@ -141,11 +141,11 @@ export default function TacticsBoard({
       <div className="space-y-5">
         {/* Схема */}
         <section>
-          <h3 className="text-xs uppercase tracking-wider text-[#8fb59d] mb-2">Схема</h3>
-          <div className="grid grid-cols-2 gap-2">
+          <h3 className="text-xs uppercase tracking-wider text-[#8fb59d] mb-2">Схема · {formations.length}</h3>
+          <div className="grid grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-1">
             {formations.map((f) => (
               <button key={f.id} onClick={() => setFormationId(f.id)}
-                className={`rounded-lg px-3 py-2 text-sm font-semibold border transition ${
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold border transition text-left ${
                   f.id === formationId
                     ? 'bg-emerald-500 text-[#07120b] border-emerald-400'
                     : 'bg-[#12211a] text-[#e7f0ea] border-white/10 hover:border-emerald-500/50'

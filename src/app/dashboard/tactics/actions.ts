@@ -13,7 +13,7 @@ const SLOT_POSITION: Record<string, PositionType> = {
   LW: 'FWD', RW: 'FWD', LST: 'FWD', ST: 'FWD', RST: 'FWD', CF: 'FWD',
 };
 
-type FormationSlot = { slot: string; x: number; y: number };
+type FormationSlot = { slot: string; x: number; y: number; pos?: PositionType };
 
 export async function saveTactics(formData: FormData) {
   const supabase = await createClient();
@@ -65,7 +65,7 @@ export async function saveTactics(formData: FormData) {
 
       // Для каждого слота новой схемы берём стартера подходящей позиции
       for (const s of slots) {
-        const need = SLOT_POSITION[s.slot];
+        const need = s.pos ?? SLOT_POSITION[s.slot];
         const cand = starters.find(
           (l) => !usedPlayer.has(l.player_id) && posById.get(l.player_id) === need
         ) ?? starters.find((l) => !usedPlayer.has(l.player_id)); // запасной вариант

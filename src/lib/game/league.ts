@@ -30,10 +30,10 @@ export async function createBotClub(admin: Admin, nameHint?: string): Promise<st
   const { data: players } = await admin.from('players').insert(squad).select();
   await admin.from('tactics').insert({ club_id: club!.id, formation_id: '4-4-2', style: 'quick_attack' });
 
-  const starterSlots = ['GK', 'RB', 'RCB', 'LCB', 'LB', 'RM', 'RCM', 'LCM', 'LM', 'RST', 'LST'];
+  const starterSlots = ['GK', 'D1', 'D2', 'D3', 'D4', 'M1', 'M2', 'M3', 'M4', 'F1', 'F2'];
   const slotPos: Record<string, PositionType> = {
-    GK: 'GK', RB: 'DEF', RCB: 'DEF', LCB: 'DEF', LB: 'DEF',
-    RM: 'MID', RCM: 'MID', LCM: 'MID', LM: 'MID', RST: 'FWD', LST: 'FWD',
+    GK: 'GK', D1: 'DEF', D2: 'DEF', D3: 'DEF', D4: 'DEF',
+    M1: 'MID', M2: 'MID', M3: 'MID', M4: 'MID', F1: 'FWD', F2: 'FWD',
   };
   const used = new Set<string>();
   const lineup: { club_id: string; player_id: string; slot: string | null; is_starter: boolean; order_no: number }[] = [];
