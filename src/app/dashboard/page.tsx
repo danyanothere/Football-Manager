@@ -5,6 +5,7 @@ import { createClub } from './actions';
 import { signOut } from '../login/actions';
 import { overall, type Player } from '@/lib/game/types';
 import SquadTable from '@/components/SquadTable';
+import ColorKitPicker from '@/components/ColorKitPicker';
 import type { PlayerStats } from '@/components/PlayerProfileModal';
 
 export default async function Dashboard({
@@ -44,16 +45,7 @@ export default async function Dashboard({
               <label className="block text-xs text-[#8fb59d] mb-1">Аббревиатура (до 4 букв)</label>
               <input name="short_name" required maxLength={4} className="w-full rounded-lg bg-[#0d160f] border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500 uppercase" placeholder="RD" />
             </div>
-            <div className="flex gap-3">
-              <div className="flex-1">
-                <label className="block text-xs text-[#8fb59d] mb-1">Осн. цвет</label>
-                <input name="primary_color" type="color" defaultValue="#e8eef2" className="w-full h-10 rounded-lg bg-[#0d160f] border border-white/10" />
-              </div>
-              <div className="flex-1">
-                <label className="block text-xs text-[#8fb59d] mb-1">Доп. цвет</label>
-                <input name="secondary_color" type="color" defaultValue="#d7263d" className="w-full h-10 rounded-lg bg-[#0d160f] border border-white/10" />
-              </div>
-            </div>
+            <ColorKitPicker />
             <button className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07120b] font-semibold py-2.5 text-sm transition">
               Основать клуб ⚽
             </button>

@@ -1,26 +1,94 @@
 @import "tailwindcss";
 
+/* ===================== Дизайн-токены ===================== */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg: #070d09;
+  --bg-elev: #0d1712;
+  --bg-card: #101c15;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --text: #e9f2ec;
+  --muted: #8aa596;
+  --accent: #22c55e;
+  --accent-2: #10b981;
+  --font-display: var(--font-display), "Oswald", system-ui, sans-serif;
+  --font-body: var(--font-body), "Manrope", system-ui, sans-serif;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --font-sans: var(--font-body);
+  --font-display: var(--font-display);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
+/* ===================== База ===================== */
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background:
+    radial-gradient(1100px 520px at 50% -8%, rgba(34, 197, 94, 0.10), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(16, 185, 129, 0.06), transparent 55%),
+    var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-feature-settings: "cv02", "cv03", "cv04";
+  -webkit-font-smoothing: antialiased;
 }
+
+/* Заголовки — спортивный Oswald, чуть в разрядку */
+h1, h2, h3, h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.font-display { font-family: var(--font-display); }
+.tabular { font-variant-numeric: tabular-nums; }
+
+/* Табло/крупные цифры */
+.score-num {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+/* Аккуратный фокус вместо системного */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Ссылки-кнопки без синего подчёркивания на тап */
+a, button { -webkit-tap-highlight-color: transparent; }
+
+/* Плавность на интерактиве */
+button, a, input, select { transition: background-color .15s ease, border-color .15s ease, color .15s ease, transform .1s ease, box-shadow .15s ease; }
+
+/* ===================== Скроллбары ===================== */
+* { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.14) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 999px; }
+*::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,.24); }
+
+/* ===================== Ползунки (range) ===================== */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent-2), var(--accent)) no-repeat;
+  background-color: rgba(255,255,255,.12);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; border: 3px solid var(--accent);
+  cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.4);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; border: 3px solid var(--accent); cursor: pointer;
+}
+
+/* Селекты — единый тёмный вид */
+select option { background: #101c15; color: var(--text); }

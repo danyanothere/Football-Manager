@@ -8,72 +8,88 @@ export default async function LoginPage({
   const { error, mode } = await searchParams;
   const isSignup = mode === 'signup';
 
+  const input = 'w-full rounded-xl bg-[var(--bg)] border border-[var(--line)] px-4 py-3 text-sm outline-none focus:border-[var(--accent)] placeholder:text-[var(--muted)]/60';
+  const label = 'block text-[11px] uppercase tracking-wider text-[var(--muted)] mb-1.5';
+
   return (
-    <main className="min-h-screen flex items-center justify-center bg-[#0a110c] text-[#e7f0ea] p-4">
-      <div className="w-full max-w-sm">
-        <div className="text-center mb-8">
-          <div className="text-4xl mb-2">⚽</div>
-          <h1 className="text-2xl font-bold tracking-tight">Football Manager</h1>
-          <p className="text-sm text-[#8fb59d] mt-1">
-            {isSignup ? 'Создай аккаунт менеджера' : 'Вход в кабинет менеджера'}
+    <main className="min-h-screen grid lg:grid-cols-2">
+      {/* Левая часть — атмосфера */}
+      <div className="relative hidden lg:flex flex-col justify-between p-12 overflow-hidden"
+        style={{ background: 'linear-gradient(160deg, #0b1f14, #06100b)' }}>
+        <div className="absolute inset-0 opacity-[0.07]"
+          style={{ backgroundImage: 'repeating-linear-gradient(90deg, #fff 0 2px, transparent 2px 84px)' }} />
+        <div className="relative flex items-center gap-3">
+          <span className="text-3xl">⚽</span>
+          <span className="font-display text-xl font-semibold tracking-wide">FOOTBALL MANAGER</span>
+        </div>
+        <div className="relative">
+          <h1 className="font-display text-6xl font-bold leading-[0.95] mb-4">
+            ПОСТРОЙ<br /><span className="text-[var(--accent)]">СВОЮ</span><br />ИМПЕРИЮ
+          </h1>
+          <p className="text-[var(--muted)] max-w-sm">
+            Управляй клубом, покупай игроков, задавай тактику и условные замены.
+            Матчи идут на сервере — даже когда браузер закрыт.
           </p>
         </div>
+        <div className="relative flex gap-6 text-sm text-[var(--muted)]">
+          <span><b className="text-[var(--text)] font-display text-lg">8</b> схем</span>
+          <span><b className="text-[var(--text)] font-display text-lg">5</b> стилей игры</span>
+          <span><b className="text-[var(--text)] font-display text-lg">90'</b> симуляция</span>
+        </div>
+      </div>
 
-        {error && (
-          <div className="mb-4 rounded-lg bg-red-500/15 border border-red-500/30 px-3 py-2 text-sm text-red-200">
-            {error}
+      {/* Правая часть — форма */}
+      <div className="flex items-center justify-center p-6">
+        <div className="w-full max-w-sm">
+          <div className="lg:hidden text-center mb-8">
+            <div className="text-4xl mb-2">⚽</div>
+            <h1 className="font-display text-2xl font-bold tracking-wide">FOOTBALL MANAGER</h1>
           </div>
-        )}
 
-        <form className="space-y-3 bg-[#12211a] border border-white/10 rounded-xl p-5">
-          {isSignup && (
-            <div>
-              <label className="block text-xs text-[#8fb59d] mb-1">Имя менеджера</label>
-              <input
-                name="username"
-                required
-                className="w-full rounded-lg bg-[#0d160f] border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500"
-                placeholder="manager_01"
-              />
+          <h2 className="font-display text-3xl font-semibold mb-1">
+            {isSignup ? 'Создай клуб' : 'С возвращением'}
+          </h2>
+          <p className="text-sm text-[var(--muted)] mb-6">
+            {isSignup ? 'Заведи аккаунт менеджера и основай клуб' : 'Войди в кабинет менеджера'}
+          </p>
+
+          {error && (
+            <div className="mb-4 rounded-xl bg-red-500/15 border border-red-500/30 px-4 py-3 text-sm text-red-200">
+              {error}
             </div>
           )}
-          <div>
-            <label className="block text-xs text-[#8fb59d] mb-1">Email</label>
-            <input
-              name="email"
-              type="email"
-              required
-              className="w-full rounded-lg bg-[#0d160f] border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500"
-              placeholder="you@mail.com"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-[#8fb59d] mb-1">Пароль</label>
-            <input
-              name="password"
-              type="password"
-              required
-              minLength={6}
-              className="w-full rounded-lg bg-[#0d160f] border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500"
-              placeholder="••••••"
-            />
-          </div>
 
-          <button
-            formAction={isSignup ? signUp : signIn}
-            className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07120b] font-semibold py-2.5 text-sm transition"
-          >
-            {isSignup ? 'Создать клуб' : 'Войти'}
-          </button>
-        </form>
+          <form className="space-y-4">
+            {isSignup && (
+              <div>
+                <label className={label}>Имя менеджера</label>
+                <input name="username" required className={input} placeholder="manager_01" />
+              </div>
+            )}
+            <div>
+              <label className={label}>Email</label>
+              <input name="email" type="email" required className={input} placeholder="you@mail.com" />
+            </div>
+            <div>
+              <label className={label}>Пароль</label>
+              <input name="password" type="password" required minLength={6} className={input} placeholder="••••••" />
+            </div>
 
-        <p className="text-center text-sm text-[#8fb59d] mt-4">
-          {isSignup ? (
-            <>Уже есть аккаунт? <a href="/login" className="text-emerald-400 hover:underline">Войти</a></>
-          ) : (
-            <>Нет аккаунта? <a href="/login?mode=signup" className="text-emerald-400 hover:underline">Регистрация</a></>
-          )}
-        </p>
+            <button
+              formAction={isSignup ? signUp : signIn}
+              className="w-full rounded-xl bg-[var(--accent)] hover:brightness-110 text-[#06100b] font-semibold py-3 text-sm shadow-lg shadow-emerald-500/20">
+              {isSignup ? 'Создать аккаунт →' : 'Войти →'}
+            </button>
+          </form>
+
+          <p className="text-center text-sm text-[var(--muted)] mt-6">
+            {isSignup ? (
+              <>Уже есть аккаунт? <a href="/login" className="text-[var(--accent)] hover:underline">Войти</a></>
+            ) : (
+              <>Нет аккаунта? <a href="/login?mode=signup" className="text-[var(--accent)] hover:underline">Регистрация</a></>
+            )}
+          </p>
+        </div>
       </div>
     </main>
   );
