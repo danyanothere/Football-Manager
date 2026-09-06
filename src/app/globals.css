@@ -201,3 +201,5 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .pitch-token { transform-box: fill-box; transform-origin: center; transition: transform 140ms cubic-bezier(.4,0,.2,1); }
 .pitch-token:hover { transform: scale(1.06); }
 .pitch-token:active { cursor: grabbing; }
+
+@keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }

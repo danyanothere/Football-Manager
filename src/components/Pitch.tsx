@@ -14,6 +14,8 @@ type PitchPlayer = {
   name?: string;
   color: string;
   textColor: string;
+  glow?: boolean;   // активный игрок (у мяча) — акцентная подсветка
+  gk?: boolean;     // индикатор вратаря
   onClick?: (id: string) => void;
 };
 
@@ -139,8 +141,10 @@ export default function Pitch({
               {/* тень */}
               <ellipse cx={cx} cy={cy + 25} rx="18" ry="4.5" fill="#000" opacity="0.28"
                 style={{ transition: animate ? 'cx 0.6s ease, cy 0.6s ease' : undefined }} />
+              {/* акцентная подсветка активного игрока */}
+              {p.glow && <circle cx={cx} cy={cy} r="28" fill="none" stroke="#29e68c" strokeWidth="2.5" opacity="0.85" />}
               {/* тёмный токен с цветным ободком */}
-              <circle cx={cx} cy={cy} r="24" fill="#0b1712" stroke={p.color} strokeWidth="3"
+              <circle cx={cx} cy={cy} r={p.glow ? 25 : 24} fill="#0b1712" stroke={p.gk ? '#f2b84b' : p.color} strokeWidth={p.gk ? 3.5 : 3}
                 style={{ transition: animate ? 'cx 0.6s ease, cy 0.6s ease' : undefined }} />
               <text x={cx} y={cy + 6.5} fill="#f2f6f3" fontSize="18" style={{ transition: animate ? 'x 0.6s ease, y 0.6s ease' : undefined }}>{p.label}</text>
               {p.name && (

@@ -1,13 +1,22 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { overall, type Player } from '@/lib/game/types';
 import type { TeamMatchStats } from '@/lib/game/engine';
-import MatchReplay from '@/components/MatchReplay';
+import MatchViewer from '@/components/MatchViewer';
 
-const EVENT_ICON: Record<string, string> = {
-  kickoff: '🟢', goal: '⚽', save: '🧤', yellow_card: '🟨', red_card: '🟥',
-  injury: '🚑', substitution: '🔁', halftime: '⏸️', fulltime: '🏁', shot: '👟', chance: '⚡',
-};
+type ClubMeta = { name: string; short_name: string; primary_color: string; secondary_color: string };
+type RP = { name: string; x: number; y: number; position: string };
+
+async function meta(supabase: Awaited<ReturnType<typeof createClient>>, clubId: string) {
+  const [{ data: tactics }, { data: lineup }] = await Promise.all([
+    supabase.from('tactics').select('formation_id').eq('club_id', clubId).maybeSingle(),
+    supabase.from('lineup_slots').select('players(*)').eq('club_id', clubId).eq('is_starter', true),
+  ]);
+  const starters = (lineup ?? []).map((l) => l.players as unknown as Player);
+  const ovr = starters.length ? Math.round(starters.reduce((s, p) => s + overall(p), 0) / starters.length) : null;
+  return { formation: tactics?.formation_id ?? null, ovr };
+}
 
 export default async function MatchPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -17,135 +26,37 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
 
   const { data: fixture } = await supabase
     .from('fixtures')
-    .select('*, home:home_club_id(name, short_name, primary_color, secondary_color), away:away_club_id(name, short_name, primary_color, secondary_color)')
-    .eq('id', id)
-    .maybeSingle();
+    .select('id, home_club_id, away_club_id, snapshot, home:home_club_id(name, short_name, primary_color, secondary_color), away:away_club_id(name, short_name, primary_color, secondary_color)')
+    .eq('id', id).maybeSingle();
   if (!fixture) redirect('/dashboard');
 
-  const { data: events } = await supabase
-    .from('match_events')
-    .select('*')
-    .eq('fixture_id', id)
-    .order('minute', { ascending: true })
-    .order('created_at', { ascending: true });
+  const home = fixture.home as unknown as ClubMeta;
+  const away = fixture.away as unknown as ClubMeta;
+  const snapshot = fixture.snapshot as { lineups?: { home: { players: RP[] }; away: { players: RP[] } }; stats?: { home: TeamMatchStats; away: TeamMatchStats } } | null;
+  const lineups = snapshot?.lineups;
 
-  const home = fixture.home as unknown as { name: string; short_name: string; primary_color: string; secondary_color: string };
-  const away = fixture.away as unknown as { name: string; short_name: string; primary_color: string; secondary_color: string };
-
-  // Данные для повтора матча (если есть снимок расстановок)
-  type RP = { name: string; x: number; y: number; position: string };
-  const lineups = (fixture.snapshot as { lineups?: { home: { players: RP[] }; away: { players: RP[] } } } | null)?.lineups;
-  const replayEvents = (events ?? []).map((e) => ({
-    minute: e.minute, type: e.type, clubId: e.club_id as string | null,
-    text: (e.detail as { text?: string } | null)?.text ?? `${e.minute}' ${e.type}`,
-  }));
-
-  // Показываем значимые события (без каждого удара)
-  const key = (events ?? []).filter((e) =>
-    ['kickoff', 'goal', 'yellow_card', 'red_card', 'injury', 'substitution', 'halftime', 'fulltime'].includes(e.type)
-  );
+  const { data: myClub } = await supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle();
+  const [hMeta, aMeta] = await Promise.all([meta(supabase, fixture.home_club_id), meta(supabase, fixture.away_club_id)]);
 
   return (
-    <div className="max-w-2xl mx-auto px-4 md:px-8 py-6 md:py-8">
-      <div className="flex items-center justify-between mb-4">
-        <Link href="/dashboard/match" className="text-sm text-[var(--muted)] hover:text-[var(--text)]">← К матчам</Link>
-        <span className="text-xs uppercase tracking-wider text-[var(--muted)]">Матч завершён</span>
+    <div className="app-content max-w-[880px]">
+      <div className="flex items-center justify-between mb-5">
+        <Link href="/dashboard/match" className="text-sm text-[var(--text-muted)] hover:text-[var(--text-primary)]">← К матчам</Link>
+        <span className="eyebrow">Матч-центр</span>
       </div>
-      <div>
-        {/* Повтор матча с анимацией (если есть снимок) */}
-        {lineups ? (
-          <div className="mb-6">
-            <MatchReplay
-              homeClubId={fixture.home_club_id}
-              home={{ name: home.name, short: home.short_name, color: home.primary_color, textColor: home.secondary_color, players: lineups.home.players }}
-              away={{ name: away.name, short: away.short_name, color: away.primary_color, textColor: away.secondary_color, players: lineups.away.players }}
-              events={replayEvents}
-              finalHome={fixture.home_score}
-              finalAway={fixture.away_score}
-            />
-          </div>
-        ) : (
-          <div className="grid grid-cols-3 items-center gap-4 bg-gradient-to-b from-[#12211a] to-[#0d160f] border border-white/10 rounded-2xl p-6 mb-6">
-            <div className="flex flex-col items-center gap-2">
-              <div className="w-14 h-14 rounded-xl grid place-items-center font-bold text-lg" style={{ background: home.primary_color, color: home.secondary_color }}>{home.short_name}</div>
-              <span className="text-sm font-semibold text-center">{home.name}</span>
-            </div>
-            <div className="text-center">
-              <div className="text-4xl font-black tabular-nums tracking-wider">{fixture.home_score} : {fixture.away_score}</div>
-              <div className="text-[11px] text-[#8fb59d] mt-1 uppercase">финал</div>
-            </div>
-            <div className="flex flex-col items-center gap-2">
-              <div className="w-14 h-14 rounded-xl grid place-items-center font-bold text-lg" style={{ background: away.primary_color, color: away.secondary_color }}>{away.short_name}</div>
-              <span className="text-sm font-semibold text-center">{away.name}</span>
-            </div>
-          </div>
-        )}
 
-        {/* Статистика матча */}
-        {(() => {
-          const s = (fixture.snapshot as { stats?: { home: TeamMatchStats; away: TeamMatchStats } } | null)?.stats;
-          if (!s) return null;
-          const rows: [string, number, number, boolean?][] = [
-            ['Владение, %', s.home.possession, s.away.possession, true],
-            ['Удары', s.home.shots, s.away.shots],
-            ['В створ', s.home.onTarget, s.away.onTarget],
-            ['Угловые', s.home.corners, s.away.corners],
-            ['Фолы', s.home.fouls, s.away.fouls],
-            ['Жёлтые', s.home.yellow, s.away.yellow],
-            ['Красные', s.home.red, s.away.red],
-          ];
-          return (
-            <div className="mb-6">
-              <h2 className="text-xs uppercase tracking-wider text-[#8fb59d] mb-3">Статистика матча</h2>
-              <div className="bg-[#12211a] border border-white/10 rounded-xl p-4 space-y-3">
-                {rows.map(([label, h, a, bar]) => {
-                  const total = h + a || 1;
-                  const hp = Math.round((h / total) * 100);
-                  return (
-                    <div key={label}>
-                      <div className="flex justify-between text-sm mb-1">
-                        <span className="font-semibold tabular-nums">{h}</span>
-                        <span className="text-[#8fb59d] text-xs">{label}</span>
-                        <span className="font-semibold tabular-nums">{a}</span>
-                      </div>
-                      <div className="flex h-1.5 rounded-full overflow-hidden bg-white/10">
-                        <div style={{ width: `${bar ? h : hp}%`, background: home.primary_color }} />
-                        <div style={{ width: `${bar ? a : 100 - hp}%`, background: away.primary_color }} className="ml-auto" />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* Лента событий (для матчей без снимка расстановок) */}
-        {!lineups && <>
-        <h2 className="text-xs uppercase tracking-wider text-[#8fb59d] mb-3">Ход матча</h2>
-        <ol className="space-y-1.5">
-          {key.map((e) => {
-            const text = (e.detail as { text?: string } | null)?.text ?? `${e.minute}' ${e.type}`;
-            const isGoal = e.type === 'goal';
-            return (
-              <li key={e.id}
-                className={`flex items-start gap-3 rounded-lg px-3 py-2 text-sm ${
-                  isGoal ? 'bg-emerald-500/10 border border-emerald-500/30' : 'bg-[#12211a] border border-white/5'
-                }`}>
-                <span className="w-6 text-right tabular-nums text-[#8fb59d]">{e.minute}&apos;</span>
-                <span>{EVENT_ICON[e.type] ?? '•'}</span>
-                <span className={isGoal ? 'font-semibold' : ''}>{text.replace(/^\d+'\s*/, '')}</span>
-              </li>
-            );
-          })}
-        </ol>
-        </>}
-
-        <div className="mt-6 flex gap-3">
-          <Link href="/dashboard/table" className="flex-1 text-center rounded-xl bg-[var(--bg-card)] border border-[var(--line)] py-2.5 text-sm hover:border-[var(--accent)]/40">Таблица</Link>
-          <Link href="/dashboard/match" className="flex-1 text-center rounded-xl bg-[var(--accent)] text-[#06100b] font-semibold py-2.5 text-sm hover:brightness-110">Сыграть ещё</Link>
-        </div>
-      </div>
+      {lineups ? (
+        <MatchViewer
+          fixtureId={fixture.id}
+          homeClubId={fixture.home_club_id}
+          myClubId={myClub?.id ?? null}
+          home={{ name: home.name, short: home.short_name, color: home.primary_color, textColor: home.secondary_color, formation: hMeta.formation, ovr: hMeta.ovr, players: lineups.home.players }}
+          away={{ name: away.name, short: away.short_name, color: away.primary_color, textColor: away.secondary_color, formation: aMeta.formation, ovr: aMeta.ovr, players: lineups.away.players }}
+          stats={snapshot?.stats as unknown as { home: Record<string, number>; away: Record<string, number> } ?? null}
+        />
+      ) : (
+        <p className="text-sm text-[var(--text-muted)] py-10 text-center">Нет данных матча для просмотра.</p>
+      )}
     </div>
   );
 }
