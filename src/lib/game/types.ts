@@ -24,7 +24,9 @@ export type Player = {
   pace: number; shooting: number; passing: number; dribbling: number;
   defending: number; physical: number; goalkeeping: number;
   stamina: number; morale: number;
+  fitness?: number; form?: number;
   is_injured: boolean;
+  injury_matches_remaining?: number;
   market_value: number;
 };
 

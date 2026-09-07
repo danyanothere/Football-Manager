@@ -16,6 +16,15 @@ export type PlayerStats = {
 
 const POS_LABEL: Record<string, string> = { GK: 'Вратарь', DEF: 'Защитник', MID: 'Полузащитник', FWD: 'Нападающий' };
 
+function Cond({ label, value, pct, color }: { label: string; value: string; pct: number; color: string }) {
+  return (
+    <div className="rounded-lg bg-[#0d160f] border border-white/10 px-3 py-2">
+      <div className="flex justify-between mb-1"><span className="text-[#8fb59d]">{label}</span><span className="font-semibold tabular">{value}</span></div>
+      <div className="h-1.5 rounded-full bg-white/10"><div className="h-full rounded-full" style={{ width: `${Math.max(0, Math.min(100, pct))}%`, background: color }} /></div>
+    </div>
+  );
+}
+
 function Bar({ label, value }: { label: string; value: number }) {
   const color = value >= 80 ? '#22c55e' : value >= 65 ? '#84cc16' : value >= 50 ? '#eab308' : '#ef4444';
   return (
@@ -110,18 +119,18 @@ export default function PlayerProfileModal({
           </section>
 
           {/* Состояние */}
-          <section className="flex gap-4 text-xs">
-            <div className="flex-1">
-              <div className="flex justify-between mb-1"><span className="text-[#8fb59d]">Форма</span><span>{player.stamina}%</span></div>
-              <div className="h-1.5 rounded-full bg-white/10"><div className="h-full rounded-full bg-sky-500" style={{ width: `${player.stamina}%` }} /></div>
-            </div>
-            <div className="flex-1">
-              <div className="flex justify-between mb-1"><span className="text-[#8fb59d]">Мораль</span><span>{player.morale}%</span></div>
-              <div className="h-1.5 rounded-full bg-white/10"><div className="h-full rounded-full bg-fuchsia-500" style={{ width: `${player.morale}%` }} /></div>
-            </div>
+          <section>
+            <h3 className="text-xs uppercase tracking-wider text-[#8fb59d] mb-2">Состояние</h3>
             {player.is_injured && (
-              <span className="self-center rounded bg-red-500/20 text-red-300 px-2 py-1">Травма</span>
+              <div className="mb-2 rounded bg-red-500/15 border border-red-500/30 text-red-200 px-3 py-1.5 text-xs">
+                🚑 Травма{player.injury_matches_remaining ? ` — ещё ${player.injury_matches_remaining} матч(а)` : ''}
+              </div>
             )}
+            <div className="grid grid-cols-3 gap-3 text-xs">
+              <Cond label="Fitness" value={`${player.fitness ?? 100}%`} pct={player.fitness ?? 100} color="var(--accent)" />
+              <Cond label="Мораль" value={`${player.morale}%`} pct={player.morale} color="#c084fc" />
+              <Cond label="Форма" value={`${(player.form ?? 6.5).toFixed(1)}`} pct={(player.form ?? 6.5) * 10} color="#38bdf8" />
+            </div>
           </section>
         </div>
       </div>

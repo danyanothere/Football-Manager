@@ -25,18 +25,24 @@ export async function buyPlayer(formData: FormData) {
   const playerId = String(formData.get('player_id'));
   const admin = createAdminClient();
 
-  const { data: player } = await admin.from('players').select('*').eq('id', playerId).maybeSingle();
+  const { data: player } = await admin.from('players').select('id, club_id, market_value, first_name, last_name').eq('id', playerId).maybeSingle();
   if (!player || player.club_id !== null) redirect('/dashboard/market?error=' + encodeURIComponent('Игрок уже куплен'));
 
-  const price = Number(player!.market_value);
+  const price = Number(player.market_value);
   if (Number(club.budget) < price) redirect('/dashboard/market?error=' + encodeURIComponent('Недостаточно средств'));
 
   // Не больше 25 игроков в клубе
   const { count } = await admin.from('players').select('id', { count: 'exact', head: true }).eq('club_id', club.id);
   if ((count ?? 0) >= 25) redirect('/dashboard/market?error=' + encodeURIComponent('Состав переполнен (макс. 25)'));
 
-  await admin.from('players').update({ club_id: club.id }).eq('id', playerId);
-  await applyTransaction(admin, club.id, -price, 'TRANSFER_BUY', `Покупка: ${player!.first_name} ${player!.last_name}`);
+  // АТОМАРНО: захватываем игрока только если он ещё свободен (защита от гонки)
+  const { data: claimed } = await admin.from('players')
+    .update({ club_id: club.id }).eq('id', playerId).is('club_id', null)
+    .select('id, market_value, first_name, last_name');
+  if (!claimed || claimed.length === 0) redirect('/dashboard/market?error=' + encodeURIComponent('Игрока только что купил другой клуб'));
+
+  const finalPrice = Number(claimed[0].market_value); // цена с сервера, не с клиента
+  await applyTransaction(admin, club.id, -finalPrice, 'TRANSFER_BUY', `Покупка: ${claimed[0].first_name} ${claimed[0].last_name}`);
   // На скамейку
   const { data: bench } = await admin.from('lineup_slots').select('order_no').eq('club_id', club.id).eq('is_starter', false).order('order_no', { ascending: false }).limit(1);
   const nextOrder = (bench?.[0]?.order_no ?? -1) + 1;

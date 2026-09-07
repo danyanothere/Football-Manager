@@ -11,6 +11,7 @@ const CONDITIONS = [
   { value: 'losing_after', label: 'Проигрываю после минуты', needsMinute: true, hint: 'усилить атаку, если горим' },
   { value: 'winning_after', label: 'Выигрываю после минуты', needsMinute: true, hint: 'усушить игру в обороне' },
   { value: 'minute', label: 'Просто на минуте', needsMinute: true, hint: 'плановая замена' },
+  { value: 'fitness_below', label: 'Устал (fitness < 55)', needsMinute: true, hint: 'заменить уставшего после минуты' },
 ];
 
 const POS = [

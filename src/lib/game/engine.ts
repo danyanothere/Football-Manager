@@ -6,6 +6,7 @@
 // =====================================================================
 
 import type { PositionType, SlotCode, TacticStyle } from './types';
+import { HOME_ADVANTAGE, MAX_SUBSTITUTIONS, FITNESS_SUB_THRESHOLD } from './config';
 
 export type EnginePlayer = {
   id: string;
@@ -14,11 +15,13 @@ export type EnginePlayer = {
   slot: SlotCode | null;
   pace: number; shooting: number; passing: number; dribbling: number;
   defending: number; physical: number; goalkeeping: number;
+  fitness: number;            // 0..100 (для условия усталости)
+  eff: number;                // множитель эффективности (fitness*morale*form*позиция)
 };
 
 export type SubRule = {
   priority: number;
-  condition: 'injury' | 'red_card' | 'losing_after' | 'winning_after' | 'minute';
+  condition: 'injury' | 'red_card' | 'losing_after' | 'winning_after' | 'minute' | 'fitness_below';
   minute: number | null;
   out_player_id: string | null;
   in_player_id: string | null;
@@ -99,25 +102,42 @@ function avg(nums: number[]) {
   return nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : 0;
 }
 
-// Расчёт силовых показателей команды по её игрокам на поле
+// Структурный эффект схемы: больше ролей — сильнее в зоне, но с убывающей отдачей.
+function structural(count: number, base: number, coef: number) {
+  return 1 + Math.sign(count - base) * Math.sqrt(Math.abs(count - base)) * coef;
+}
+
+// Расчёт силовых показателей команды по её игрокам на поле (с учётом eff)
 function ratings(team: EngineTeam, onField: EnginePlayer[]) {
   const gk = onField.find((p) => p.position === 'GK');
   const def = onField.filter((p) => p.position === 'DEF');
   const mid = onField.filter((p) => p.position === 'MID');
   const fwd = onField.filter((p) => p.position === 'FWD');
   const m = STYLE_MOD[team.style];
+  const e = (p: EnginePlayer) => p.eff; // множитель эффективности
+
+  // Структура схемы (кол-во ролей) — реальный trade-off с убывающей отдачей
+  const atkForm = structural(fwd.length, 2, 0.05);
+  const midForm = structural(mid.length, 4, 0.045);
+  const defForm = structural(def.length, 4, 0.05);
+
+  // Высокая линия обороны: + контроль/атака, но об этом «расплата» в контратаках (см. цикл)
+  const lineCtrl = 1 + (team.defensiveLine - 50) / 50 * 0.12;
+  const lineAtk = 1 + (team.defensiveLine - 50) / 50 * 0.06;
 
   const attack =
-    (avg(fwd.map((p) => p.shooting * 0.5 + p.pace * 0.25 + p.dribbling * 0.25)) * 0.6 +
-      avg(mid.map((p) => p.passing * 0.6 + p.dribbling * 0.4)) * 0.4) * m.atk;
+    (avg(fwd.map((p) => (p.shooting * 0.5 + p.pace * 0.25 + p.dribbling * 0.25) * e(p))) * 0.6 +
+      avg(mid.map((p) => (p.passing * 0.6 + p.dribbling * 0.4) * e(p))) * 0.4) * m.atk * atkForm * lineAtk;
 
   const defense =
-    (avg(def.map((p) => p.defending * 0.6 + p.physical * 0.4)) * 0.7 +
-      (gk ? gk.goalkeeping : 40) * 0.3) * m.def;
+    (avg(def.map((p) => (p.defending * 0.6 + p.physical * 0.4) * e(p))) * 0.7 +
+      (gk ? gk.goalkeeping * gk.eff : 40) * 0.3) * m.def * defForm;
 
-  const control = avg(mid.map((p) => p.passing * 0.6 + p.physical * 0.4)) * m.ctrl;
+  const control = avg(mid.map((p) => (p.passing * 0.6 + p.physical * 0.4) * e(p))) * m.ctrl * midForm * lineCtrl;
 
-  return { attack, defense, control, gk };
+  const fwdPace = avg(fwd.map((p) => p.pace * e(p))); // для контратак
+
+  return { attack, defense, control, gk, fwdPace };
 }
 
 export function simulateMatch(home: EngineTeam, away: EngineTeam, seed: number): MatchResult {
@@ -150,6 +170,7 @@ export function simulateMatch(home: EngineTeam, away: EngineTeam, seed: number):
   const sentOff = new Set<string>();
   const injured = new Set<string>();
   const usedRules = new Set<number>(); // индексы применённых правил
+  const subsCount: Record<'home' | 'away', number> = { home: 0, away: 0 }; // лимит замен
 
   let homeScore = 0, awayScore = 0;
 
@@ -166,21 +187,30 @@ export function simulateMatch(home: EngineTeam, away: EngineTeam, seed: number):
     const rules = [...team.subRules].sort((a, b) => a.priority - b.priority);
     const score = side === 'home' ? homeScore - awayScore : awayScore - homeScore;
 
+    // Лимит обычных замен (удаления не считаются)
+    if (subsCount[side] >= MAX_SUBSTITUTIONS) return;
+
     for (let i = 0; i < rules.length; i++) {
       if (usedRules.has(team === home ? i : 100 + i)) continue;
       const r = rules[i];
       let fire = false;
+      let tiredIdx = -1;
       if (r.condition === 'injury' && ctx.injuredId) fire = true;
       else if (r.condition === 'red_card' && ctx.redId) fire = true;
       else if (r.condition === 'losing_after' && r.minute != null && minute >= r.minute && score < 0) fire = true;
       else if (r.condition === 'winning_after' && r.minute != null && minute >= r.minute && score > 0) fire = true;
       else if (r.condition === 'minute' && r.minute != null && minute >= r.minute) fire = true;
+      else if (r.condition === 'fitness_below' && r.minute != null && minute >= r.minute) {
+        tiredIdx = field[side].findIndex((p) => p.position !== 'GK' && p.fitness < FITNESS_SUB_THRESHOLD);
+        if (tiredIdx >= 0) fire = true;
+      }
       if (!fire) continue;
 
       // Кого убрать
       let outIdx = -1;
       if (r.out_player_id) outIdx = field[side].findIndex((p) => p.id === r.out_player_id);
       else if (ctx.injuredId) outIdx = field[side].findIndex((p) => p.id === ctx.injuredId);
+      else if (tiredIdx >= 0) outIdx = tiredIdx;
       else if (r.out_position) outIdx = field[side].findIndex((p) => p.position === r.out_position);
       if (outIdx === -1) continue;
 
@@ -197,6 +227,7 @@ export function simulateMatch(home: EngineTeam, away: EngineTeam, seed: number):
       const c = ensure(inP, minute);
       c.minutes = 90 - minute;
       usedRules.add(team === home ? i : 100 + i);
+      subsCount[side]++;
       events.push({
         minute, type: 'substitution', clubId: team.clubId, playerId: inP.id,
         detail: { out: outP.id, in: inP.id },
@@ -228,10 +259,18 @@ export function simulateMatch(home: EngineTeam, away: EngineTeam, seed: number):
       // Накопление владения (усредним в конце)
       possSum[side] += control;
 
+      // Преимущество хозяев
+      const homeAdv = side === 'home' ? 1 + HOME_ADVANTAGE : 1;
+
+      // Расплата за линию обороны соперника: высокая линия уязвима для скорости/контратак
+      const themLine = teams[opp].defensiveLine;
+      const counter = Math.max(0, (themLine - 50) / 50) * (me.fwdPace / 80) * (teams[side].style === 'quick_attack' ? 1.4 : 1) * 0.35;
+      const lowLine = Math.max(0, (50 - themLine) / 50) * 0.12; // низкая линия соперника = крепче оборона
+
       // Вероятность голевого момента в эту минуту
-      let pChance = 0.045 * (me.attack / (them.defense || 1)) * controlFactor * tempoBoost;
+      let pChance = 0.045 * (me.attack / (them.defense || 1)) * controlFactor * tempoBoost * homeAdv * (1 + counter) * (1 - lowLine);
       pChance += menDiff * 0.005;
-      pChance = Math.max(0.006, Math.min(0.20, pChance));
+      pChance = Math.max(0.006, Math.min(0.22, pChance));
 
       if (rnd() < pChance) {
         const shooter = pickAttacker(field[side], rnd);

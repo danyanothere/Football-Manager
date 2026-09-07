@@ -6,7 +6,7 @@ import { deleteRule, toggleRule } from './actions';
 
 const COND_LABEL: Record<string, string> = {
   injury: 'Травма', red_card: 'Красная карточка',
-  losing_after: 'Проигрываю после', winning_after: 'Выигрываю после', minute: 'На минуте',
+  losing_after: 'Проигрываю после', winning_after: 'Выигрываю после', minute: 'На минуте', fitness_below: 'Устал после',
 };
 const POS_LABEL: Record<string, string> = { GK: 'вратаря', DEF: 'защитника', MID: 'полузащитника', FWD: 'нападающего' };
 
@@ -36,7 +36,7 @@ export default async function RulesPage() {
     out_position: string | null; in_player_id: string | null;
   }) {
     let ifPart = COND_LABEL[r.condition] ?? r.condition;
-    if (['losing_after', 'winning_after', 'minute'].includes(r.condition)) ifPart += ` ${r.minute}'`;
+    if (['losing_after', 'winning_after', 'minute', 'fitness_below'].includes(r.condition)) ifPart += ` ${r.minute}'`;
     let outPart = 'травмированного';
     if (r.out_player_id) outPart = nameById.get(r.out_player_id) ?? 'игрока';
     else if (r.out_position) outPart = POS_LABEL[r.out_position] ?? r.out_position;

@@ -6,10 +6,22 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { ensureLineup } from './league';
 import { applyTransaction } from './finance';
 import { MATCH_WIN_REWARD, MATCH_DRAW_REWARD, MATCH_LOSS_REWARD } from './economy';
+import {
+  effectiveMultiplier, rollInjuryDuration,
+  FITNESS_MATCH_LOSS_BASE, FITNESS_RECOVERY, FRIENDLY_REWARD,
+  MORALE_WIN, MORALE_DRAW, MORALE_LOSS, MORALE_GOAL_BONUS, MORALE_RED_PENALTY, FORM_WEIGHT_NEW,
+} from './config';
 import { simulateMatch, type EngineTeam, type EnginePlayer, type SubRule, type MatchResult } from './engine';
 import type { PositionType, TacticStyle } from './types';
 
 type Admin = ReturnType<typeof createAdminClient>;
+
+// Код слота -> натуральная группа позиции (для проверки «не на своём месте»)
+const SLOT_TO_POS: Record<string, PositionType> = {
+  GK: 'GK', LB: 'DEF', LCB: 'DEF', CB: 'DEF', RCB: 'DEF', RB: 'DEF', LWB: 'DEF', RWB: 'DEF',
+  CDM: 'MID', LCM: 'MID', CM: 'MID', RCM: 'MID', CAM: 'MID', LM: 'MID', RM: 'MID',
+  LW: 'FWD', RW: 'FWD', LST: 'FWD', ST: 'FWD', RST: 'FWD', CF: 'FWD',
+};
 
 // Собрать команду для движка из данных клуба
 export async function buildTeam(admin: Admin, clubId: string): Promise<EngineTeam> {
@@ -20,17 +32,23 @@ export async function buildTeam(admin: Admin, clubId: string): Promise<EngineTea
   const { data: rules } = await admin
     .from('sub_rules').select('*').eq('club_id', clubId).eq('is_active', true);
 
-  const toEngine = (row: { slot: string | null; players: unknown }): EnginePlayer => {
+  const toEngine = (row: { slot: string | null; is_starter: boolean; players: unknown }): EnginePlayer => {
     const p = row.players as {
       id: string; first_name: string; last_name: string; position: PositionType;
       pace: number; shooting: number; passing: number; dribbling: number;
       defending: number; physical: number; goalkeeping: number;
+      fitness?: number; morale?: number; form?: number;
     };
+    const fitness = p.fitness ?? 100, morale = p.morale ?? 75, form = p.form ?? 6.5;
+    // Позиция, на которой игрок реально играет (для «не на своём месте»)
+    const slotPos = row.is_starter && row.slot ? (SLOT_TO_POS[row.slot] ?? p.position) : p.position;
+    const eff = effectiveMultiplier({ fitness, morale, form, natural: p.position, slotPos });
     return {
       id: p.id, name: `${p.first_name} ${p.last_name}`, position: p.position,
       slot: (row.slot as EnginePlayer['slot']) ?? null,
       pace: p.pace, shooting: p.shooting, passing: p.passing, dribbling: p.dribbling,
       defending: p.defending, physical: p.physical, goalkeeping: p.goalkeeping,
+      fitness, eff,
     };
   };
 
@@ -42,7 +60,8 @@ export async function buildTeam(admin: Admin, clubId: string): Promise<EngineTea
     tempo: tactics?.tempo ?? 50,
     aggression: tactics?.aggression ?? 50,
     starters: (lineup ?? []).filter((l) => l.is_starter).map(toEngine),
-    bench: (lineup ?? []).filter((l) => !l.is_starter).map(toEngine),
+    // На скамейке — только здоровые (травмированные не выходят на замену)
+    bench: (lineup ?? []).filter((l) => !l.is_starter && !(l.players as { is_injured?: boolean }).is_injured).map(toEngine),
     subRules: (rules ?? []).map((r): SubRule => ({
       priority: r.priority, condition: r.condition, minute: r.minute,
       out_player_id: r.out_player_id, in_player_id: r.in_player_id, out_position: r.out_position,
@@ -54,7 +73,7 @@ export async function buildTeam(admin: Admin, clubId: string): Promise<EngineTea
 export async function persistResult(
   admin: Admin, fixtureId: string, seasonId: string,
   homeId: string, awayId: string, result: MatchResult,
-  lineups?: unknown
+  lineups?: unknown, friendly = false
 ) {
   await admin.from('fixtures').update({
     status: 'finished',
@@ -114,13 +133,14 @@ export async function persistResult(
     { onConflict: 'season_id,club_id' }
   );
 
-  // Денежные награды за матч — только клубам игроков (не ботам)
+  // Денежные награды — только клубам игроков и только за официальные матчи
   const { data: cl } = await admin.from('clubs').select('id, owner_id').in('id', [homeId, awayId]);
   for (const c of cl ?? []) {
     if (!c.owner_id) continue;
     const gf = c.id === homeId ? result.homeScore : result.awayScore;
     const ga = c.id === homeId ? result.awayScore : result.homeScore;
-    const reward = gf > ga ? MATCH_WIN_REWARD : gf === ga ? MATCH_DRAW_REWARD : MATCH_LOSS_REWARD;
+    const reward = friendly ? FRIENDLY_REWARD : (gf > ga ? MATCH_WIN_REWARD : gf === ga ? MATCH_DRAW_REWARD : MATCH_LOSS_REWARD);
+    if (reward <= 0) continue; // товарищеские не приносят денег
     const label = gf > ga ? 'Победа в матче' : gf === ga ? 'Ничья в матче' : 'Поражение в матче';
     await applyTransaction(admin, c.id, reward, 'MATCH_REWARD', label);
   }
@@ -129,7 +149,7 @@ export async function persistResult(
 // Симулировать одну запланированную фикстуру целиком
 export async function simulateFixture(admin: Admin, fixture: {
   id: string; season_id: string; home_club_id: string; away_club_id: string; seed: number | null;
-}) {
+}, friendly = false) {
   const seed = fixture.seed ?? Math.floor(Math.random() * 2_000_000_000);
   await ensureLineup(admin, fixture.home_club_id);
   await ensureLineup(admin, fixture.away_club_id);
@@ -140,8 +160,70 @@ export async function simulateFixture(admin: Admin, fixture: {
 
   // Снимок расстановок для точного повтора (координаты из схем)
   const lineups = await buildLineupSnapshot(admin, fixture.home_club_id, fixture.away_club_id, home, away);
-  await persistResult(admin, fixture.id, fixture.season_id, fixture.home_club_id, fixture.away_club_id, result, lineups);
+  await persistResult(admin, fixture.id, fixture.season_id, fixture.home_club_id, fixture.away_club_id, result, lineups, friendly);
+
+  // Персист состояния игроков (усталость / мораль / форма / травмы)
+  try { await updatePlayerConditions(admin, home, away, result, seed); }
+  catch (e) { console.error('player condition update skipped (run migration 0010?):', e); }
   return result;
+}
+
+// Обновить состояние игроков после матча: fitness, morale, form, травмы.
+async function updatePlayerConditions(admin: Admin, home: EngineTeam, away: EngineTeam, result: MatchResult, seed: number) {
+  const rnd = (() => { let a = (seed ^ 0x9e3779b9) >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })();
+  const injuredIds = new Set(result.events.filter((e) => e.type === 'injury').map((e) => e.playerId!));
+  const sides: { team: EngineTeam; gf: number; ga: number }[] = [
+    { team: home, gf: result.homeScore, ga: result.awayScore },
+    { team: away, gf: result.awayScore, ga: result.homeScore },
+  ];
+
+  for (const { team, gf, ga } of sides) {
+    const win = gf > ga, draw = gf === ga;
+    const moraleDelta = win ? MORALE_WIN : draw ? MORALE_DRAW : MORALE_LOSS;
+    const intensity = 0.8 + (team.tempo / 100) * 0.3 + (team.aggression / 100) * 0.2;
+    const all = [...team.starters, ...team.bench];
+    const { data: rowsDb } = await admin.from('players')
+      .select('id, fitness, morale, form, injury_matches_remaining')
+      .in('id', all.map((p) => p.id));
+    const dbById = new Map((rowsDb ?? []).map((r) => [r.id, r]));
+
+    for (const p of all) {
+      const db = dbById.get(p.id);
+      let fitness = Number(db?.fitness ?? 100);
+      let morale = Number(db?.morale ?? 75);
+      let form = Number(db?.form ?? 6.5);
+      let inj = Number(db?.injury_matches_remaining ?? 0);
+      const c = result.contributions[p.id];
+
+      // Восстановление за «отдых» между матчами
+      inj = Math.max(0, inj - 1);
+      fitness = Math.min(100, fitness + FITNESS_RECOVERY);
+
+      if (c) {
+        // Играл — усталость по минутам, темпу/прессингу, физике
+        const minutesFactor = c.minutes / 90;
+        const physicalResistance = 1 - (p.physical - 50) / 200;
+        const loss = Math.round(FITNESS_MATCH_LOSS_BASE * minutesFactor * intensity * physicalResistance);
+        fitness = Math.max(0, fitness - loss);
+        // Мораль: результат + гол/красная
+        let md = moraleDelta;
+        if (c.goals > 0) md += MORALE_GOAL_BONUS;
+        if (c.red > 0) md += MORALE_RED_PENALTY;
+        morale = Math.max(0, Math.min(100, morale + md));
+        // Форма: скользящая к оценке за матч
+        form = Math.max(1, Math.min(10, form * (1 - FORM_WEIGHT_NEW) + c.rating * FORM_WEIGHT_NEW));
+      }
+
+      // Новая травма в этом матче
+      const isInjured = injuredIds.has(p.id);
+      if (isInjured) inj = rollInjuryDuration(rnd);
+
+      await admin.from('players').update({
+        fitness, morale, form: Math.round(form * 10) / 10,
+        injury_matches_remaining: inj, is_injured: inj > 0,
+      }).eq('id', p.id);
+    }
+  }
 }
 
 // Собрать позиционированные составы (name + x,y) из схем клубов

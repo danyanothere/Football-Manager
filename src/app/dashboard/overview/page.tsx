@@ -55,6 +55,15 @@ export default async function OverviewPage() {
   // Состав + OVR
   const { data: squad } = await supabase.from('players').select('*').eq('club_id', club.id);
   const players = (squad ?? []) as Player[];
+
+  // Требует внимания
+  const attention: { name: string; text: string; color: string }[] = [];
+  for (const p of players) {
+    const nm = `${p.first_name} ${p.last_name}`;
+    if (p.is_injured) attention.push({ name: nm, text: `травма${p.injury_matches_remaining ? `, ${p.injury_matches_remaining} матч(а)` : ''}`, color: 'var(--red)' });
+    else if ((p.fitness ?? 100) < 55) attention.push({ name: nm, text: `усталость ${p.fitness}%`, color: 'var(--amber)' });
+    else if ((p.form ?? 6.5) < 4.5) attention.push({ name: nm, text: `низкая форма ${(p.form ?? 6.5).toFixed(1)}`, color: 'var(--text-muted)' });
+  }
   const homeMeta = await teamOvrFormation(supabase, club.id);
   const oppMeta = opp ? await teamOvrFormation(supabase, opp.id) : null;
 
@@ -155,6 +164,24 @@ export default async function OverviewPage() {
                     </Link>
                   );
                 })}
+              </div>
+            )}
+          </div>
+
+          {/* Требует внимания */}
+          <div className="rounded-[var(--radius-md)] border border-[var(--border)] p-4">
+            <div className="eyebrow mb-3">Требует внимания</div>
+            {attention.length === 0 ? (
+              <p className="text-sm text-[var(--text-secondary)]">Команда готова к следующему матчу.</p>
+            ) : (
+              <div className="space-y-2">
+                {attention.slice(0, 5).map((a, i) => (
+                  <div key={i} className="flex items-center gap-2.5 text-sm">
+                    <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: a.color }} />
+                    <span className="font-medium truncate">{a.name}</span>
+                    <span className="text-[var(--text-muted)] text-xs ml-auto whitespace-nowrap">{a.text}</span>
+                  </div>
+                ))}
               </div>
             )}
           </div>

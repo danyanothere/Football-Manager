@@ -29,7 +29,7 @@ export async function addRule(formData: FormData) {
   await supabase.from('sub_rules').insert({
     club_id: clubId,
     condition,
-    minute: ['losing_after', 'winning_after', 'minute'].includes(condition) ? (minute ?? 60) : null,
+    minute: ['losing_after', 'winning_after', 'minute', 'fitness_below'].includes(condition) ? (minute ?? 60) : null,
     out_player_id: outMode === 'player' && outPlayer ? outPlayer : null,
     out_position: outMode === 'position' && outPosition ? outPosition : (outMode === 'auto' ? null : (outPosition || null)),
     in_player_id: inMode === 'player' && inPlayer ? inPlayer : null,

@@ -41,8 +41,8 @@ export default async function WelcomePage() {
           </div>
         </div>
 
-        <Link href="/dashboard/overview" className="btn btn-primary w-full">
-          Перейти в клуб <ArrowRight size={16} />
+        <Link href="/dashboard" className="btn btn-primary w-full">
+          Перейти к составу <ArrowRight size={16} />
         </Link>
       </div>
     </div>

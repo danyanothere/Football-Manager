@@ -55,12 +55,12 @@ export async function claimRealSquad(admin: Admin, clubId: string) {
 
 // Гарантировать расстановку: если есть игроки, но нет основы — собрать XI + скамейку.
 export async function ensureLineup(admin: Admin, clubId: string) {
-  let { data: players } = await admin.from('players').select('id, position').eq('club_id', clubId);
+  let { data: players } = await admin.from('players').select('id, position, is_injured').eq('club_id', clubId);
   if (!players || players.length === 0) return;
 
   // Нет вратаря в клубе — добираем реального свободного вратаря
   if (!players.some((p) => p.position === 'GK')) {
-    const { data: gk } = await admin.from('players').select('id, position').is('club_id', null).eq('position', 'GK').order('market_value', { ascending: true }).limit(1);
+    const { data: gk } = await admin.from('players').select('id, position, is_injured').is('club_id', null).eq('position', 'GK').order('market_value', { ascending: true }).limit(1);
     if (gk?.[0]) { await admin.from('players').update({ club_id: clubId }).eq('id', gk[0].id); players = [...players, gk[0]]; }
   }
 
@@ -68,16 +68,19 @@ export async function ensureLineup(admin: Admin, clubId: string) {
   const starterIds = new Set((slots ?? []).filter((s) => s.is_starter).map((s) => s.player_id));
   const starters = starterIds.size;
   const startersHaveGK = players.some((p) => p.position === 'GK' && starterIds.has(p.id));
-  // Всё в порядке только если 11 в основе И вратарь среди них
-  if (starters >= 11 && startersHaveGK) return;
+  const startersHaveInjured = players.some((p) => p.is_injured && starterIds.has(p.id));
+  // Всё в порядке: 11 в основе, вратарь на месте, никто из основы не травмирован
+  if (starters >= 11 && startersHaveGK && !startersHaveInjured) return;
 
   await admin.from('lineup_slots').delete().eq('club_id', clubId);
   const used = new Set<string>();
+  const healthy = players.filter((p) => !p.is_injured);
   const lineup: { club_id: string; player_id: string; slot: string | null; is_starter: boolean; order_no: number }[] = [];
   for (const slot of STARTER_SLOTS) {
     const need = SLOT_POS[slot];
-    const p = players.find((pl) => pl.position === need && !used.has(pl.id))
-      ?? players.find((pl) => !used.has(pl.id)); // запасной вариант, если позиции не хватает
+    // В основу — только здоровые; если позиции не хватает, берём любого здорового
+    const p = healthy.find((pl) => pl.position === need && !used.has(pl.id))
+      ?? healthy.find((pl) => !used.has(pl.id));
     if (p) { used.add(p.id); lineup.push({ club_id: clubId, player_id: p.id, slot, is_starter: true, order_no: 0 }); }
   }
   let bench = 0;

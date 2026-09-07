@@ -6,10 +6,13 @@ import PlayerProfileModal, { type PlayerStats } from './PlayerProfileModal';
 import { PlayerIdentity, PositionBadge, Rating, MoneyValue } from './ui';
 
 function StatusPill({ p }: { p: Player }) {
-  if (p.is_injured) return <span className="inline-flex items-center gap-1.5 text-xs text-[var(--red)]"><span className="w-1.5 h-1.5 rounded-full bg-[var(--red)]" />Травма</span>;
-  const good = p.stamina >= 80;
-  const color = good ? 'var(--accent)' : p.stamina >= 55 ? 'var(--amber)' : 'var(--red)';
-  return <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]"><span className="w-1.5 h-1.5 rounded-full" style={{ background: color }} />{good ? 'В форме' : p.stamina >= 55 ? 'Норма' : 'Устал'}</span>;
+  if (p.is_injured) {
+    const n = p.injury_matches_remaining ?? 0;
+    return <span className="inline-flex items-center gap-1.5 text-xs text-[var(--red)]"><span className="w-1.5 h-1.5 rounded-full bg-[var(--red)]" />Травма{n ? ` · ${n}` : ''}</span>;
+  }
+  const fit = p.fitness ?? 100;
+  const color = fit >= 85 ? 'var(--accent)' : fit >= 60 ? 'var(--amber)' : 'var(--red)';
+  return <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]"><span className="w-1.5 h-1.5 rounded-full" style={{ background: color }} /><span className="tabular">{fit}%</span></span>;
 }
 
 export default function SquadTable({

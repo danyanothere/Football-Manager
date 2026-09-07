@@ -30,7 +30,7 @@ export async function playFriendly() {
     scheduled_at: new Date().toISOString(), status: 'scheduled',
   }).select().single();
 
-  await simulateFixture(admin, fixture!);
+  await simulateFixture(admin, fixture!, true); // товарищеский — без денежной награды
 
   redirect(`/dashboard/match/${fixture!.id}`);
 }
