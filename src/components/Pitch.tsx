@@ -172,8 +172,8 @@ export default function Pitch({
 }
 
 // Пятиугольник (тёмная центральная панель) + расходящиеся швы + намёки на
-// соседние панели у кромки. Радиус мяча R.
-const R = 9;
+// соседние панели у кромки. Радиус мяча R (крупнее для читаемости).
+const R = 12;
 const PENTA = Array.from({ length: 5 }, (_, i) => {
   const a = (-90 + i * 72) * (Math.PI / 180);
   return { x: Math.cos(a) * 3.7, y: Math.sin(a) * 3.7, a };

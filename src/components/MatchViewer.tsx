@@ -85,6 +85,17 @@ export default function MatchViewer({
   const playingRef = useRef(false);
   useEffect(() => { playingRef.current = playing; }, [playing]);
 
+  // Лента: свой скролл + авто-прокрутка к последнему, если пользователь внизу
+  const feedRef = useRef<HTMLDivElement>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const onFeedScroll = () => {
+    const el = feedRef.current; if (!el) return;
+    setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 40);
+  };
+  useEffect(() => {
+    if (atBottom && feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
+  }, [revealed, atBottom]);
+
   const hasGK = (t: Team) => t.players.some((p) => p.position === 'GK');
   const valid = home.players.length >= 11 && away.players.length >= 11 && hasGK(home) && hasGK(away);
 
@@ -306,7 +317,7 @@ export default function MatchViewer({
   const pitchPlayers = buildPitchPlayers();
   const ball = sim.current?.ball;
   const FEED_TYPES = ['goal', 'yellow_card', 'red_card', 'injury', 'substitution', 'offside', 'foul', 'corner'];
-  const keyEvents = revealed.filter((e) => FEED_TYPES.includes(e.type)).slice().reverse();
+  const feedChrono = revealed.filter((e) => FEED_TYPES.includes(e.type)); // хронологически, новое снизу
 
   // ---- PRE-MATCH ----
   if (phase === 'PRE') {
@@ -366,101 +377,105 @@ export default function MatchViewer({
 
   // ---- ВИД МАТЧА ----
   const phaseLabel = phase === 'FIRST' ? '1-й тайм' : phase === 'HALF' ? 'Перерыв' : phase === 'SECOND' ? '2-й тайм' : 'Матч завершён';
+  const live = phase === 'FIRST' || phase === 'SECOND';
   return (
     <div className="relative">
-      {/* Табло */}
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 bg-[var(--surface-2)] border border-[var(--border)] rounded-[var(--radius-md)] p-3 mb-3">
-        <div className="flex items-center gap-2.5 justify-start min-w-0">
-          <ClubBadge short={home.short} primary={home.color} secondary={home.textColor} size={34} />
-          <span className="font-semibold truncate">{home.name}</span>
+      {/* Табло + управление (компактно, одной строкой) */}
+      <div className="flex items-center gap-3 bg-[var(--surface-2)] border border-[var(--border)] rounded-[var(--radius-md)] px-3 py-2 mb-3">
+        <div className="flex items-center gap-2 min-w-0 flex-1 justify-end">
+          <span className="font-semibold truncate hidden sm:block">{home.name}</span>
+          <ClubBadge short={home.short} primary={home.color} secondary={home.textColor} size={30} />
         </div>
-        <div className="text-center px-2">
-          <div className="score-num text-3xl">{hs} : {as}</div>
+        <div className="text-center px-1 shrink-0">
+          <div className="score-num text-2xl leading-none">{hs} : {as}</div>
           <div className="text-[11px] text-[var(--accent)] tabular mt-0.5">{minute}&apos; · {phaseLabel}</div>
         </div>
-        <div className="flex items-center gap-2.5 justify-end min-w-0">
-          <span className="font-semibold truncate text-right">{away.name}</span>
-          <ClubBadge short={away.short} primary={away.color} secondary={away.textColor} size={34} />
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <ClubBadge short={away.short} primary={away.color} secondary={away.textColor} size={30} />
+          <span className="font-semibold truncate hidden sm:block">{away.name}</span>
         </div>
-      </div>
-
-      {/* Поле */}
-      <div className="relative">
-        <Pitch players={pitchPlayers} ball={ball} />
-
-        {/* Перерыв */}
-        {phase === 'HALF' && (
-          <div className="absolute inset-0 grid place-items-center bg-black/70 backdrop-blur-sm rounded-xl">
-            <div className="text-center">
-              <div className="eyebrow mb-2">Перерыв</div>
-              <div className="score-num text-4xl mb-1">{hs} : {as}</div>
-              <div className="text-sm text-[var(--text-muted)] mb-5">{home.name} — {away.name}</div>
-              <button onClick={resumeSecond} className="btn btn-primary">Продолжить второй тайм</button>
-            </div>
-          </div>
-        )}
-
-        {/* Финал */}
-        {phase === 'FULL' && (
-          <div className="absolute inset-0 grid place-items-center bg-black/75 backdrop-blur-sm rounded-xl">
-            <div className="text-center">
-              <div className="eyebrow mb-2">Матч завершён</div>
-              <div className="score-num text-5xl mb-3">{hs} : {as}</div>
-              {myClubId && (() => {
-                const my = myClubId === homeClubId ? hs : as; const opp = myClubId === homeClubId ? as : hs;
-                const reward = my > opp ? MATCH_WIN_REWARD : my === opp ? MATCH_DRAW_REWARD : MATCH_LOSS_REWARD;
-                return <div className="text-sm text-[var(--accent)]">Доход за матч +{formatMoney(reward)}</div>;
-              })()}
+        {live && (
+          <div className="flex items-center gap-1.5 shrink-0 ml-1">
+            <button onClick={() => setPlaying((p) => !p)} className="btn btn-secondary btn-sm px-2" aria-label={playing ? 'Пауза' : 'Продолжить'}>
+              {playing ? <Pause size={15} /> : <Play size={15} />}
+            </button>
+            <div className="flex gap-0.5 p-0.5 rounded-[var(--radius-sm)] bg-[var(--surface)] border border-[var(--border)]">
+              {[1, 2, 4].map((s) => (
+                <button key={s} onClick={() => setSpeed(s)}
+                  className={`px-2 h-7 rounded-[6px] text-xs font-semibold ${speed === s ? 'bg-[var(--accent)] text-[var(--accent-ink)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>{s}x</button>
+              ))}
             </div>
           </div>
         )}
       </div>
 
-      {/* Управление */}
-      {(phase === 'FIRST' || phase === 'SECOND') && (
-        <div className="flex items-center gap-2 mt-3">
-          <button onClick={() => setPlaying((p) => !p)} className="btn btn-secondary btn-sm">
-            {playing ? <><Pause size={15} /> Пауза</> : <><Play size={15} /> Продолжить</>}
-          </button>
-          <div className="flex gap-1 p-0.5 rounded-[var(--radius-sm)] bg-[var(--surface-2)] border border-[var(--border)] ml-auto">
-            {[1, 2, 4].map((s) => (
-              <button key={s} onClick={() => setSpeed(s)}
-                className={`px-3 h-8 rounded-[7px] text-xs font-semibold ${speed === s ? 'bg-[var(--accent)] text-[var(--accent-ink)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>
-                {s}x
-              </button>
-            ))}
-          </div>
+      {/* Поле + лента рядом (в один экран) */}
+      <div className="grid lg:grid-cols-[1fr_340px] gap-3 items-stretch">
+        {/* Поле */}
+        <div className="relative min-w-0">
+          <Pitch players={pitchPlayers} ball={ball} />
+          {phase === 'HALF' && (
+            <div className="absolute inset-0 grid place-items-center bg-black/70 backdrop-blur-sm rounded-xl">
+              <div className="text-center">
+                <div className="eyebrow mb-2">Перерыв</div>
+                <div className="score-num text-4xl mb-1">{hs} : {as}</div>
+                <div className="text-sm text-[var(--text-muted)] mb-5">{home.name} — {away.name}</div>
+                <button onClick={resumeSecond} className="btn btn-primary">Продолжить второй тайм</button>
+              </div>
+            </div>
+          )}
+          {phase === 'FULL' && (
+            <div className="absolute inset-0 grid place-items-center bg-black/75 backdrop-blur-sm rounded-xl">
+              <div className="text-center">
+                <div className="eyebrow mb-2">Матч завершён</div>
+                <div className="score-num text-5xl mb-3">{hs} : {as}</div>
+                {myClubId && (() => {
+                  const my = myClubId === homeClubId ? hs : as; const opp = myClubId === homeClubId ? as : hs;
+                  const reward = my > opp ? MATCH_WIN_REWARD : my === opp ? MATCH_DRAW_REWARD : MATCH_LOSS_REWARD;
+                  return <div className="text-sm text-[var(--accent)]">Доход за матч +{formatMoney(reward)}</div>;
+                })()}
+              </div>
+            </div>
+          )}
         </div>
-      )}
+
+        {/* Лента событий — свой скролл, высота как у поля */}
+        <div className="relative rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] flex flex-col lg:h-auto min-h-[240px]">
+          <div className="px-4 py-2.5 border-b border-[var(--border)] flex items-center justify-between shrink-0">
+            <span className="eyebrow">Ход матча</span>
+            <span className="text-[11px] text-[var(--text-muted)] tabular">{minute}&apos;</span>
+          </div>
+          <div ref={feedRef} onScroll={onFeedScroll}
+            className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5">
+            {feedChrono.length === 0 ? (
+              <p className="text-sm text-[var(--text-muted)] py-3 px-1">{live ? 'Идёт матч…' : 'Событий пока нет.'}</p>
+            ) : feedChrono.map((e) => {
+              const meta = EVENT_META[e.type] ?? { Icon: Target, color: 'var(--text-muted)' };
+              const Icon = meta.Icon;
+              return (
+                <div key={e.id}
+                  className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] ${e.type === 'goal' ? 'border border-[var(--accent-border)]' : 'border border-[var(--border)]'}`}
+                  style={{ background: e.type === 'goal' ? 'var(--accent-soft)' : 'var(--surface-2)', animation: 'fadeIn .25s ease' }}>
+                  <span className="w-6 text-right tabular text-[var(--text-muted)] shrink-0">{e.minute}&apos;</span>
+                  <Icon size={14} className="shrink-0" style={{ color: meta.color }} fill={meta.fill ? meta.color : 'none'} />
+                  <span className={e.type === 'goal' ? 'font-semibold' : ''}>{e.text.replace(/^\d+'\s*/, '')}</span>
+                </div>
+              );
+            })}
+          </div>
+          {!atBottom && (
+            <button onClick={() => { if (feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight; }}
+              className="absolute bottom-2 left-1/2 -translate-x-1/2 btn btn-secondary btn-sm shadow-lg z-10">
+              К последнему ↓
+            </button>
+          )}
+        </div>
+      </div>
 
       {/* Живая статистика (из открытых событий, без спойлера) */}
       {(phase === 'FIRST' || phase === 'SECOND' || phase === 'HALF') && (
         <LiveStatStrip ls={liveStats(revealed, homeClubId)} homeColor={home.color} awayColor={away.color} />
       )}
-
-      {/* Лента событий */}
-      <div className="mt-5">
-        <h3 className="mb-2">Ход матча</h3>
-        {keyEvents.length === 0 ? (
-          <p className="text-sm text-[var(--text-muted)] py-3">{phase === 'FIRST' || phase === 'SECOND' ? 'Идёт матч…' : 'Событий пока нет.'}</p>
-        ) : (
-          <ol className="space-y-1.5">
-            {keyEvents.map((e, idx) => {
-              const meta = EVENT_META[e.type] ?? { Icon: Target, color: 'var(--text-muted)' };
-              const Icon = meta.Icon;
-              return (
-                <li key={e.id}
-                  className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${e.type === 'goal' ? 'border border-[var(--accent-border)]' : 'border border-[var(--border)]'}`}
-                  style={{ background: e.type === 'goal' ? 'var(--accent-soft)' : 'var(--surface)', animation: idx === 0 ? 'fadeIn .25s ease' : undefined }}>
-                  <span className="w-7 text-right tabular text-[var(--text-muted)] shrink-0">{e.minute}&apos;</span>
-                  <Icon size={15} className="shrink-0" style={{ color: meta.color }} fill={meta.fill ? meta.color : 'none'} />
-                  <span className={e.type === 'goal' ? 'font-semibold' : ''}>{e.text.replace(/^\d+'\s*/, '')}</span>
-                </li>
-              );
-            })}
-          </ol>
-        )}
-      </div>
 
       {/* Статистика — только после финала */}
       {phase === 'FULL' && stats && (
