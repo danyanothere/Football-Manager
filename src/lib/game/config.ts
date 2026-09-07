@@ -42,6 +42,15 @@ export const FRIENDLY_REWARD = 0;          // товарищеские не пр
 export const LEAGUE_HOME_INCOME = 350_000; // доход с домашнего матча лиги
 export const LEAGUE_WAGE_PER_ROUND = 200_000; // зарплатный фонд за тур (расход)
 
+// ---- Multiplayer matchday (server-authoritative) ----
+// Сколько живой менеджер имеет времени подтвердить состав до fallback.
+export const MATCHDAY_READY_WINDOW_HOURS = 24;
+// Сколько ждём просмотра матча участниками до принудительной публикации.
+export const PUBLISH_WINDOW_HOURS = 24;
+// Товарищеские: мягче по нагрузке (0 = совсем без усталости/травм).
+export const FRIENDLY_FITNESS_MULTIPLIER = 0.5;
+export const FRIENDLY_INJURY_MULTIPLIER = 0;
+
 // =====================================================================
 //  МОДИФИКАТОРЫ ЭФФЕКТИВНОСТИ (не меняют stored OVR — только в симуляции)
 // =====================================================================

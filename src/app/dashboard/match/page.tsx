@@ -1,10 +1,10 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
-import { playFriendly, startSeason, playNextLeagueMatch } from './actions';
+import { playFriendly, startSeason, submitLineup } from './actions';
 import { PageHeader, ClubBadge } from '@/components/ui';
 import { overall, type Player, type PositionType } from '@/lib/game/types';
-import { Swords, CalendarDays, ChevronRight, AlertTriangle, Trophy } from 'lucide-react';
+import { Swords, CalendarDays, ChevronRight, AlertTriangle, CheckCircle2, Clock, Play, User as UserIcon, Bot } from 'lucide-react';
 
 const Crest = ClubBadge;
 
@@ -73,18 +73,35 @@ export default async function MatchLobby() {
 
   const { data: upcoming } = await supabase
     .from('fixtures')
-    .select('id, scheduled_at, round, home:home_club_id(id, name, short_name, primary_color, secondary_color), away:away_club_id(id, name, short_name, primary_color, secondary_color)')
+    .select('id, scheduled_at, round, lifecycle, kind, home_ready_at, away_ready_at, home:home_club_id(id, owner_id, name, short_name, primary_color, secondary_color), away:away_club_id(id, owner_id, name, short_name, primary_color, secondary_color)')
     .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
-    .eq('status', 'scheduled').order('round', { ascending: true }).order('scheduled_at', { ascending: true }).limit(1);
+    .not('lifecycle', 'in', '(published,cancelled)')
+    .order('round', { ascending: true }).order('scheduled_at', { ascending: true }).limit(1);
 
   const next = upcoming?.[0];
   const isHome = next ? (next.home as unknown as { id: string }).id === club.id : false;
-  const nextOpp = next ? (isHome ? next.away : next.home) as unknown as { id: string; name: string; short_name: string; primary_color: string; secondary_color: string } : null;
+  const nextOpp = next ? (isHome ? next.away : next.home) as unknown as { id: string; owner_id: string | null; name: string; short_name: string; primary_color: string; secondary_color: string } : null;
+
+  // Кто соперник — человек или бот (единый источник: owner_id)
+  const oppIsBot = nextOpp ? !nextOpp.owner_id : false;
+  const { data: oppProfile } = nextOpp?.owner_id
+    ? await supabase.from('profiles').select('username').eq('id', nextOpp.owner_id).maybeSingle()
+    : { data: null };
+
+  // Подтвердил ли пользователь состав на этот матч (RLS: видно только своё)
+  const { data: mySub } = next
+    ? await supabase.from('fixture_submissions').select('id').eq('fixture_id', next.id).eq('club_id', club.id).maybeSingle()
+    : { data: null };
+  const iSubmitted = !!mySub;
+  const oppReadyAt = next ? (isHome ? next.away_ready_at : next.home_ready_at) : null;
+  const lifecycle = next?.lifecycle ?? null;
+  const simulated = lifecycle === 'simulated_hidden';
 
   const { data: oppTactics } = nextOpp
     ? await supabase.from('tactics').select('style').eq('club_id', nextOpp.id).maybeSingle()
     : { data: null };
-  const warnings = next ? await preMatchWarnings(supabase, club.id, oppTactics?.style) : [];
+  // Предупреждения показываем, пока пользователь ещё не зафиксировал состав
+  const warnings = next && !iSubmitted && !simulated ? await preMatchWarnings(supabase, club.id, oppTactics?.style) : [];
 
   const homeMeta = await teamMeta(supabase, club.id);
   const oppMeta = nextOpp ? await teamMeta(supabase, nextOpp.id) : null;
@@ -119,6 +136,9 @@ export default async function MatchLobby() {
                 <Crest short={nextOpp.short_name} primary={nextOpp.primary_color} secondary={nextOpp.secondary_color} size={64} />
                 <div>
                   <div className="font-semibold">{nextOpp.name}</div>
+                  <div className="text-xs text-[var(--text-muted)] mt-0.5 inline-flex items-center gap-1">
+                    {oppIsBot ? <><Bot size={12} /> BOT</> : <><UserIcon size={12} /> @{oppProfile?.username ?? 'manager'}</>}
+                  </div>
                   {oppMeta && <div className="text-xs text-[var(--text-muted)] tabular mt-0.5">{metaLine(oppMeta) || '—'}</div>}
                 </div>
               </>
@@ -142,13 +162,33 @@ export default async function MatchLobby() {
             </ul>
           </div>
         )}
-        <div className="px-8 pb-8 flex flex-wrap gap-3 justify-center">
-          {next ? (
-            <form action={playNextLeagueMatch}><button className="btn btn-primary"><Trophy size={16} /> Сыграть матч тура</button></form>
-          ) : (
-            <form action={startSeason}><button className="btn btn-primary"><CalendarDays size={16} /> Начать сезон</button></form>
+        <div className="px-8 pb-8 flex flex-col items-center gap-3">
+          <div className="flex flex-wrap gap-3 justify-center">
+            {!next ? (
+              <form action={startSeason}><button className="btn btn-primary"><CalendarDays size={16} /> Начать сезон</button></form>
+            ) : simulated ? (
+              <Link href={`/dashboard/match/${next.id}`} className="btn btn-primary"><Play size={16} /> Смотреть матч</Link>
+            ) : !iSubmitted ? (
+              <form action={submitLineup}>
+                <input type="hidden" name="fixtureId" value={next.id} />
+                <button className="btn btn-primary"><CheckCircle2 size={16} /> Подтвердить состав</button>
+              </form>
+            ) : (
+              <div className="inline-flex items-center gap-2 text-sm text-[var(--accent)] font-medium px-4 py-2 rounded-[var(--radius)]"
+                style={{ background: 'var(--accent-soft)' }}>
+                <CheckCircle2 size={16} /> Ты готов
+                <span className="text-[var(--text-muted)] font-normal inline-flex items-center gap-1 ml-1">
+                  <Clock size={13} /> {oppReadyAt ? 'соперник тоже готов — матч рассчитывается…' : 'ожидаем соперника…'}
+                </span>
+              </div>
+            )}
+            <form action={playFriendly}><button className="btn btn-secondary">Товарищеский</button></form>
+          </div>
+          {next && !iSubmitted && !simulated && (
+            <p className="text-xs text-[var(--text-muted)] text-center max-w-sm">
+              После подтверждения состав и тактика на этот матч будут зафиксированы.
+            </p>
           )}
-          <form action={playFriendly}><button className="btn btn-secondary">Товарищеский</button></form>
         </div>
       </div>
 
@@ -161,7 +201,6 @@ export default async function MatchLobby() {
           {recent.map((f) => {
             const h = f.home as unknown as { name: string; short_name: string; primary_color: string; secondary_color: string };
             const a = f.away as unknown as { name: string; short_name: string; primary_color: string; secondary_color: string };
-            const win = (f.home_score !== f.away_score);
             return (
               <Link key={f.id} href={`/dashboard/match/${f.id}`}
                 className="data-row flex items-center gap-4 py-3 px-2 rounded-lg">

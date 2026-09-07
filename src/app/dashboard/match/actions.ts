@@ -4,73 +4,91 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
-import { simulateFixture, playRound } from '@/lib/game/runMatch';
 import { ensureSeason, createBotClub, generateSchedule } from '@/lib/game/league';
+import { ensureAutoSubmission, submitHumanLineup } from '@/lib/game/submissions';
+import { resolveFixture, recordView } from '@/lib/game/orchestrator';
 import { applyTransaction } from '@/lib/game/finance';
 import { SEASON_SPONSOR_REWARD } from '@/lib/game/economy';
+import { LC } from '@/lib/game/lifecycle';
 
-export async function playFriendly() {
+async function requireClub() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect('/login');
-  const { data: myClub } = await supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle();
-  if (!myClub) redirect('/dashboard');
+  const { data: club } = await supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle();
+  if (!club) redirect('/dashboard');
+  return { user, clubId: club.id };
+}
 
+// Подтвердить состав на конкретный матч (только свой клуб/своя фикстура).
+export async function submitLineup(formData: FormData) {
+  const fixtureId = String(formData.get('fixtureId') ?? '');
+  if (!fixtureId) redirect('/dashboard/match');
+  const { user, clubId } = await requireClub();
   const admin = createAdminClient();
 
-  // Соперник: существующий бот или создаём нового
+  const res = await submitHumanLineup(admin, fixtureId, clubId, user.id);
+  if (!res.ok) redirect('/dashboard/match?err=lineup');
+
+  // Разрешаем ТОЛЬКО эту фикстуру (не чужие матчи)
+  const lifecycle = await resolveFixture(admin, fixtureId);
+  revalidatePath('/dashboard/match');
+  revalidatePath('/dashboard');
+
+  // Матч рассчитан (соперник тоже готов / бот) → к просмотру. Иначе ждём соперника.
+  if (lifecycle === LC.HIDDEN || lifecycle === LC.PUBLISHED) redirect(`/dashboard/match/${fixtureId}`);
+  redirect('/dashboard/match?waiting=1');
+}
+
+async function recordAndRedirect(fixtureId: string, mode: 'complete' | 'skip') {
+  const { user } = await requireClub();
+  const admin = createAdminClient();
+  await recordView(admin, fixtureId, user.id, mode);
+  const { data: fx } = await admin.from('fixtures').select('kind').eq('id', fixtureId).maybeSingle();
+  revalidatePath('/dashboard/match');
+  revalidatePath('/dashboard');
+  redirect(fx?.kind === 'friendly' ? '/dashboard/match' : '/dashboard/round');
+}
+
+// Отметить, что пользователь досмотрел матч.
+export async function markViewed(formData: FormData) {
+  await recordAndRedirect(String(formData.get('fixtureId') ?? ''), 'complete');
+}
+
+// Пропустить просмотр — сразу показать результат (без пересимуляции).
+export async function skipMatch(formData: FormData) {
+  await recordAndRedirect(String(formData.get('fixtureId') ?? ''), 'skip');
+}
+
+// Быстрый товарищеский матч против бота (единый pipeline: submission → resolve).
+export async function playFriendly() {
+  const { user, clubId } = await requireClub();
+  const admin = createAdminClient();
+
   let { data: bot } = await admin.from('clubs').select('id').eq('is_bot', true).limit(1).maybeSingle();
   if (!bot) bot = { id: await createBotClub(admin) };
-
   const seasonId = (await ensureSeason(admin)).id;
 
   const { data: fixture } = await admin.from('fixtures').insert({
-    season_id: seasonId, round: 1,
-    home_club_id: myClub.id, away_club_id: bot.id,
-    scheduled_at: new Date().toISOString(), status: 'scheduled',
+    season_id: seasonId, round: 0, kind: 'friendly',
+    home_club_id: clubId, away_club_id: bot.id,
+    scheduled_at: new Date().toISOString(), status: 'scheduled', lifecycle: LC.SCHEDULED,
   }).select().single();
 
-  await simulateFixture(admin, fixture!, true); // товарищеский — без денежной награды
-
+  await ensureAutoSubmission(admin, fixture!.id, clubId, false); // снимок текущего состава игрока
+  await ensureAutoSubmission(admin, fixture!.id, bot.id, true);
+  await resolveFixture(admin, fixture!.id);
+  void user;
   redirect(`/dashboard/match/${fixture!.id}`);
 }
 
-// Сыграть матч тура: матч пользователя + AI-матчи этого тура; затем — результаты тура
-export async function playNextLeagueMatch() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect('/login');
-  const { data: myClub } = await supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle();
-  if (!myClub) redirect('/dashboard');
-
-  const admin = createAdminClient();
-  let res = await playRound(admin, myClub.id);
-  if (!res) {
-    // Нет запланированных туров — создаём сезон (со спонсором) и расписание
-    const season = await ensureSeason(admin);
-    if (season.created) await applyTransaction(admin, myClub.id, SEASON_SPONSOR_REWARD, 'SPONSOR', `Спонсор (сезон ${season.number})`);
-    await generateSchedule(admin, { minBots: 5, intervalMinutes: 10 });
-    res = await playRound(admin, myClub.id);
-  }
-  if (!res) redirect('/dashboard/match');
-
-  revalidatePath('/dashboard');
-  redirect(`/dashboard/match/${res.userFixtureId}?round=1`);
-}
-
-// Запустить сезон: сгенерировать расписание (матчи запустит планировщик)
+// Запустить сезон: сгенерировать расписание (матчи разрешает orchestrator/cron).
 export async function startSeason() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect('/login');
-  const { data: myClub } = await supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle();
-  if (!myClub) redirect('/dashboard');
-
+  const { clubId } = await requireClub();
   const admin = createAdminClient();
-  // Спонсор выплачивается только при создании НОВОГО сезона (нельзя фармить)
   const season = await ensureSeason(admin);
   if (season.created) {
-    await applyTransaction(admin, myClub.id, SEASON_SPONSOR_REWARD, 'SPONSOR', `Спонсор (сезон ${season.number})`);
+    await applyTransaction(admin, clubId, SEASON_SPONSOR_REWARD, 'SPONSOR', `Спонсор (сезон ${season.number})`);
   }
   await generateSchedule(admin, { minBots: 4, intervalMinutes: 10 });
   revalidatePath('/dashboard/match');

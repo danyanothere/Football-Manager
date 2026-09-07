@@ -1,203 +1,224 @@
-// Серверный модуль: сборка команд из БД, запуск симуляции и запись
-// результатов (события, статистика игроков, таблица). Используется
-// и ручным матчем, и планировщиком (cron).
+// Серверный модуль: сборка команд ИЗ SUBMISSIONS, симуляция и разделённая
+// персистенция. Матч рассчитывается один раз (simulateReadyFixture →
+// simulated_hidden), а таблица/финансы/состояние применяются ровно один раз
+// при публикации (publishFixture). Никакой пользовательский запрос не
+// симулирует чужой матч — этим управляет только orchestrator/cron.
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { ensureLineup } from './league';
 import { applyTransaction } from './finance';
 import { MATCH_WIN_REWARD, MATCH_DRAW_REWARD, MATCH_LOSS_REWARD } from './economy';
 import {
   effectiveMultiplier, rollInjuryDuration,
   FITNESS_MATCH_LOSS_BASE, FITNESS_RECOVERY, LEAGUE_HOME_INCOME, LEAGUE_WAGE_PER_ROUND,
   MORALE_WIN, MORALE_DRAW, MORALE_LOSS, MORALE_GOAL_BONUS, MORALE_RED_PENALTY, FORM_WEIGHT_NEW,
+  FRIENDLY_FITNESS_MULTIPLIER, FRIENDLY_INJURY_MULTIPLIER,
 } from './config';
 import { simulateMatch, type EngineTeam, type EnginePlayer, type SubRule, type MatchResult } from './engine';
 import { applyResult, type StandRow } from './standings';
+import { SLOT_TO_POS } from './positions';
+import { LC } from './lifecycle';
 import type { PositionType, TacticStyle } from './types';
 
 type Admin = ReturnType<typeof createAdminClient>;
 
-// Код слота -> натуральная группа позиции (для проверки «не на своём месте»)
-const SLOT_TO_POS: Record<string, PositionType> = {
-  GK: 'GK', LB: 'DEF', LCB: 'DEF', CB: 'DEF', RCB: 'DEF', RB: 'DEF', LWB: 'DEF', RWB: 'DEF',
-  CDM: 'MID', LCM: 'MID', CM: 'MID', RCM: 'MID', CAM: 'MID', LM: 'MID', RM: 'MID',
-  LW: 'FWD', RW: 'FWD', LST: 'FWD', ST: 'FWD', RST: 'FWD', CF: 'FWD',
+type Snapshot = {
+  formation_id: string | null;
+  tactics: { style: string; defensive_line: number; tempo: number; aggression: number };
+  starters: { player_id: string; slot: string | null }[];
+  bench: string[];
+  sub_rules: {
+    priority: number; condition: SubRule['condition']; minute: number | null;
+    out_player_id: string | null; in_player_id: string | null; out_position: PositionType | null;
+  }[];
 };
 
-// Собрать команду для движка из данных клуба
-export async function buildTeam(admin: Admin, clubId: string): Promise<EngineTeam> {
-  const { data: club } = await admin.from('clubs').select('*').eq('id', clubId).single();
-  const { data: tactics } = await admin.from('tactics').select('*').eq('club_id', clubId).maybeSingle();
-  const { data: lineup } = await admin
-    .from('lineup_slots').select('slot, is_starter, players(*)').eq('club_id', clubId);
-  const { data: rules } = await admin
-    .from('sub_rules').select('*').eq('club_id', clubId).eq('is_active', true);
+type PlayerRow = {
+  id: string; first_name: string; last_name: string; position: PositionType;
+  pace: number; shooting: number; passing: number; dribbling: number;
+  defending: number; physical: number; goalkeeping: number;
+  fitness?: number; morale?: number; form?: number;
+};
 
-  const toEngine = (row: { slot: string | null; is_starter: boolean; players: unknown }): EnginePlayer => {
-    const p = row.players as {
-      id: string; first_name: string; last_name: string; position: PositionType;
-      pace: number; shooting: number; passing: number; dribbling: number;
-      defending: number; physical: number; goalkeeping: number;
-      fitness?: number; morale?: number; form?: number;
-    };
+// Собрать команду для движка ИЗ SUBMISSION-снимка (а не из живого состава).
+async function buildTeamFromSubmission(admin: Admin, clubId: string, snap: Snapshot): Promise<EngineTeam> {
+  const { data: club } = await admin.from('clubs').select('name').eq('id', clubId).single();
+  const ids = [...snap.starters.map((s) => s.player_id), ...snap.bench];
+  const { data: players } = ids.length
+    ? await admin.from('players').select('*').in('id', ids)
+    : { data: [] };
+  const byId = new Map((players ?? []).map((p) => [p.id, p as unknown as PlayerRow]));
+
+  const toEngine = (id: string, slot: string | null, isStarter: boolean): EnginePlayer | null => {
+    const p = byId.get(id);
+    if (!p) return null;
     const fitness = p.fitness ?? 100, morale = p.morale ?? 75, form = p.form ?? 6.5;
-    // Позиция, на которой игрок реально играет (для «не на своём месте»)
-    const slotPos = row.is_starter && row.slot ? (SLOT_TO_POS[row.slot] ?? p.position) : p.position;
+    const slotPos = isStarter && slot ? (SLOT_TO_POS[slot] ?? p.position) : p.position;
     const eff = effectiveMultiplier({ fitness, morale, form, natural: p.position, slotPos });
     return {
       id: p.id, name: `${p.first_name} ${p.last_name}`, position: p.position,
-      slot: (row.slot as EnginePlayer['slot']) ?? null,
+      slot: (slot as EnginePlayer['slot']) ?? null,
       pace: p.pace, shooting: p.shooting, passing: p.passing, dribbling: p.dribbling,
       defending: p.defending, physical: p.physical, goalkeeping: p.goalkeeping,
       fitness, eff,
     };
   };
 
+  const starters = snap.starters.map((s) => toEngine(s.player_id, s.slot, true)).filter(Boolean) as EnginePlayer[];
+  const bench = snap.bench
+    .map((id) => toEngine(id, null, false))
+    .filter((p): p is EnginePlayer => !!p && !(byId.get(p.id) as unknown as { is_injured?: boolean })?.is_injured);
+
   return {
     clubId,
     name: club!.name,
-    style: (tactics?.style ?? 'possession') as TacticStyle,
-    defensiveLine: tactics?.defensive_line ?? 50,
-    tempo: tactics?.tempo ?? 50,
-    aggression: tactics?.aggression ?? 50,
-    starters: (lineup ?? []).filter((l) => l.is_starter).map(toEngine),
-    // На скамейке — только здоровые (травмированные не выходят на замену)
-    bench: (lineup ?? []).filter((l) => !l.is_starter && !(l.players as { is_injured?: boolean }).is_injured).map(toEngine),
-    subRules: (rules ?? []).map((r): SubRule => ({
-      priority: r.priority, condition: r.condition, minute: r.minute,
-      out_player_id: r.out_player_id, in_player_id: r.in_player_id, out_position: r.out_position,
+    style: (snap.tactics.style ?? 'possession') as TacticStyle,
+    defensiveLine: snap.tactics.defensive_line ?? 50,
+    tempo: snap.tactics.tempo ?? 50,
+    aggression: snap.tactics.aggression ?? 50,
+    starters, bench,
+    subRules: (snap.sub_rules ?? []).map((r): SubRule => ({
+      priority: r.priority, condition: r.condition, minute: r.minute ?? null,
+      out_player_id: r.out_player_id ?? null, in_player_id: r.in_player_id ?? null,
+      out_position: r.out_position ?? null,
     })),
   };
 }
 
-// Записать результат матча: события, статы игроков, таблица; отметить finished
-export async function persistResult(
-  admin: Admin, fixtureId: string, seasonId: string,
-  homeId: string, awayId: string, result: MatchResult,
-  lineups?: unknown, friendly = false
-) {
-  await admin.from('fixtures').update({
-    status: 'finished',
-    home_score: result.homeScore,
-    away_score: result.awayScore,
-    snapshot: { stats: result.stats, lineups },
-  }).eq('id', fixtureId);
+type FixtureLite = {
+  id: string; season_id: string; home_club_id: string; away_club_id: string;
+  seed: number | null; kind?: string;
+};
 
-  // События
+async function loadSubmissions(admin: Admin, fixtureId: string) {
+  const { data } = await admin.from('fixture_submissions')
+    .select('club_id, formation_id, tactics, starters, bench, sub_rules').eq('fixture_id', fixtureId);
+  return new Map((data ?? []).map((s) => [s.club_id, s as unknown as Snapshot & { club_id: string }]));
+}
+
+// Рассчитать матч по submissions и сохранить ПРИВАТНО (simulated_hidden).
+// НЕ трогает таблицу/финансы/состояние — это делает publishFixture.
+export async function simulateReadyFixture(admin: Admin, fx: FixtureLite): Promise<MatchResult | null> {
+  const subs = await loadSubmissions(admin, fx.id);
+  const homeSnap = subs.get(fx.home_club_id), awaySnap = subs.get(fx.away_club_id);
+  if (!homeSnap || !awaySnap) return null; // не готов — оркестратор должен был создать submissions
+
+  const seed = fx.seed ?? Math.floor(Math.random() * 2_000_000_000);
+  const home = await buildTeamFromSubmission(admin, fx.home_club_id, homeSnap);
+  const away = await buildTeamFromSubmission(admin, fx.away_club_id, awaySnap);
+  const result = simulateMatch(home, away, seed);
+
+  const lineups = await buildLineupSnapshot(admin, fx.home_club_id, fx.away_club_id, home, away);
+  const ratings: Record<string, number> = {};
+  for (const [id, c] of Object.entries(result.contributions)) ratings[id] = Math.round(c.rating * 10) / 10;
+
+  // Приватный результат (только service_role)
+  await admin.from('fixture_simulations').upsert({
+    fixture_id: fx.id, home_score: result.homeScore, away_score: result.awayScore,
+    seed, stats: result.stats, lineups, factors: null, ratings, simulated_at: new Date().toISOString(),
+  }, { onConflict: 'fixture_id' });
+
+  // События (нужны вьюеру через защищённый API; прямое чтение закрыто до публикации)
+  await admin.from('match_events').delete().eq('fixture_id', fx.id);
   await admin.from('match_events').insert(result.events.map((e) => ({
-    fixture_id: fixtureId, minute: e.minute, type: e.type,
+    fixture_id: fx.id, minute: e.minute, type: e.type,
     club_id: e.clubId ?? null, player_id: e.playerId ?? null,
     detail: { ...e.detail, text: e.text },
   })));
 
-  // Статистика игроков (накопительно)
-  const ids = Object.keys(result.contributions);
-  const { data: existing } = await admin.from('player_stats').select('*').in('player_id', ids);
-  const prevMap = new Map((existing ?? []).map((s) => [s.player_id, s]));
-  await admin.from('player_stats').upsert(ids.map((id) => {
-    const c = result.contributions[id];
-    const p = prevMap.get(id);
-    return {
-      player_id: id,
-      appearances: (p?.appearances ?? 0) + 1,
-      minutes: (p?.minutes ?? 0) + c.minutes,
-      goals: (p?.goals ?? 0) + c.goals,
-      assists: (p?.assists ?? 0) + c.assists,
-      yellow_cards: (p?.yellow_cards ?? 0) + c.yellow,
-      red_cards: (p?.red_cards ?? 0) + c.red,
-      clean_sheets: (p?.clean_sheets ?? 0) + c.cleanSheet,
-      rating_sum: Number(p?.rating_sum ?? 0) + c.rating,
-      rating_count: (p?.rating_count ?? 0) + 1,
-      updated_at: new Date().toISOString(),
-    };
-  }), { onConflict: 'player_id' });
-
-  // Таблица
-  const { data: rows } = await admin.from('season_clubs')
-    .select('*').eq('season_id', seasonId).in('club_id', [homeId, awayId]);
-  const cur = new Map((rows ?? []).map((r) => [r.club_id, r as StandRow]));
-  const row = (clubId: string, gf: number, ga: number) => ({
-    season_id: seasonId, ...applyResult(cur.get(clubId), clubId, gf, ga),
-  });
-  await admin.from('season_clubs').upsert(
-    [row(homeId, result.homeScore, result.awayScore), row(awayId, result.awayScore, result.homeScore)],
-    { onConflict: 'season_id,club_id' }
-  );
-
-  // Финансы — только клубам игроков; товарищеские без денег
-  const { data: cl } = await admin.from('clubs').select('id, owner_id').in('id', [homeId, awayId]);
-  for (const c of cl ?? []) {
-    if (!c.owner_id) continue;
-    const gf = c.id === homeId ? result.homeScore : result.awayScore;
-    const ga = c.id === homeId ? result.awayScore : result.homeScore;
-    if (friendly) continue; // товарищеские не приносят денег
-    // Премия за результат
-    const reward = gf > ga ? MATCH_WIN_REWARD : gf === ga ? MATCH_DRAW_REWARD : MATCH_LOSS_REWARD;
-    const label = gf > ga ? 'Победа в матче' : gf === ga ? 'Ничья в матче' : 'Поражение в матче';
-    await applyTransaction(admin, c.id, reward, 'MATCH_REWARD', label);
-    // Доход с домашнего матча
-    if (c.id === homeId) await applyTransaction(admin, c.id, LEAGUE_HOME_INCOME, 'MATCH_INCOME', 'Доход с домашнего матча');
-    // Зарплатный фонд за тур
-    await applyTransaction(admin, c.id, -LEAGUE_WAGE_PER_ROUND, 'WAGES', 'Зарплаты за тур');
-  }
-}
-
-// Симулировать одну запланированную фикстуру целиком
-export async function simulateFixture(admin: Admin, fixture: {
-  id: string; season_id: string; home_club_id: string; away_club_id: string; seed: number | null;
-}, friendly = false) {
-  const seed = fixture.seed ?? Math.floor(Math.random() * 2_000_000_000);
-  await ensureLineup(admin, fixture.home_club_id);
-  await ensureLineup(admin, fixture.away_club_id);
-  const home = await buildTeam(admin, fixture.home_club_id);
-  const away = await buildTeam(admin, fixture.away_club_id);
-  const result = simulateMatch(home, away, seed);
-  await admin.from('fixtures').update({ seed }).eq('id', fixture.id);
-
-  // Снимок расстановок для точного повтора (координаты из схем)
-  const lineups = await buildLineupSnapshot(admin, fixture.home_club_id, fixture.away_club_id, home, away);
-  await persistResult(admin, fixture.id, fixture.season_id, fixture.home_club_id, fixture.away_club_id, result, lineups, friendly);
-
-  // Персист состояния игроков (усталость / мораль / форма / травмы)
-  try { await updatePlayerConditions(admin, home, away, result, seed); }
-  catch (e) { console.error('player condition update skipped (run migration 0010?):', e); }
+  await admin.from('fixtures').update({ seed, status: 'live', lifecycle: LC.HIDDEN }).eq('id', fx.id);
   return result;
 }
 
-// Сыграть текущий тур: матч пользователя + все остальные матчи этого тура (AI).
-// Возвращает id матча пользователя и номер тура, либо null (туров больше нет).
-export async function playRound(admin: Admin, clubId: string): Promise<{ userFixtureId: string; round: number } | null> {
-  const { data: season } = await admin.from('seasons').select('id').eq('is_current', true).maybeSingle();
-  if (!season) return null;
+// Опубликовать скрытый матч: атомарный переход simulated_hidden → published.
+// Ровно один процесс применяет счёт/таблицу/финансы/состояние.
+export async function publishFixture(admin: Admin, fixtureId: string): Promise<boolean> {
+  const { data: sim } = await admin.from('fixture_simulations').select('*').eq('fixture_id', fixtureId).maybeSingle();
+  if (!sim) return false;
 
-  // Ближайший несыгранный матч клуба
-  const { data: mine } = await admin.from('fixtures')
-    .select('id, season_id, home_club_id, away_club_id, seed, round')
-    .eq('season_id', season.id).eq('status', 'scheduled')
-    .or(`home_club_id.eq.${clubId},away_club_id.eq.${clubId}`)
-    .order('round', { ascending: true }).order('scheduled_at', { ascending: true }).limit(1);
-  const userFx = mine?.[0];
-  if (!userFx) return null;
-  const round = userFx.round;
+  // Атомарный lock: только если ещё simulated_hidden
+  const { data: locked } = await admin.from('fixtures')
+    .update({
+      lifecycle: LC.PUBLISHED, status: 'finished', published_at: new Date().toISOString(),
+      home_score: sim.home_score, away_score: sim.away_score,
+      snapshot: { stats: sim.stats, lineups: sim.lineups, ratings: sim.ratings },
+    })
+    .eq('id', fixtureId).eq('lifecycle', LC.HIDDEN)
+    .select('id, season_id, home_club_id, away_club_id, kind').maybeSingle();
+  if (!locked) return false; // уже опубликован другим воркером
 
-  // Сначала матч пользователя (официальный — с наградами/зарплатами)
-  await simulateFixture(admin, userFx, false);
+  const friendly = locked.kind === 'friendly';
+  const homeId = locked.home_club_id, awayId = locked.away_club_id;
 
-  // Затем остальные матчи этого тура (AI)
-  const { data: others } = await admin.from('fixtures')
-    .select('id, season_id, home_club_id, away_club_id, seed, round')
-    .eq('season_id', season.id).eq('status', 'scheduled').eq('round', round);
-  for (const fx of others ?? []) {
-    if (fx.id === userFx.id) continue;
-    await simulateFixture(admin, fx, false);
+  if (!friendly) {
+    // Таблица (идемпотентно — один раз на матч благодаря lifecycle-lock)
+    const { data: rows } = await admin.from('season_clubs')
+      .select('*').eq('season_id', locked.season_id).in('club_id', [homeId, awayId]);
+    const cur = new Map((rows ?? []).map((r) => [r.club_id, r as StandRow]));
+    const row = (clubId: string, gf: number, ga: number) => ({ season_id: locked.season_id, ...applyResult(cur.get(clubId), clubId, gf, ga) });
+    await admin.from('season_clubs').upsert(
+      [row(homeId, sim.home_score, sim.away_score), row(awayId, sim.away_score, sim.home_score)],
+      { onConflict: 'season_id,club_id' },
+    );
+
+    // Финансы (идемпотентно через fixture_id) — только клубам-людям
+    const { data: cl } = await admin.from('clubs').select('id, owner_id').in('id', [homeId, awayId]);
+    for (const c of cl ?? []) {
+      if (!c.owner_id) continue;
+      const gf = c.id === homeId ? sim.home_score : sim.away_score;
+      const ga = c.id === homeId ? sim.away_score : sim.home_score;
+      const reward = gf > ga ? MATCH_WIN_REWARD : gf === ga ? MATCH_DRAW_REWARD : MATCH_LOSS_REWARD;
+      const label = gf > ga ? 'Победа в матче' : gf === ga ? 'Ничья в матче' : 'Поражение в матче';
+      await applyTransaction(admin, c.id, reward, 'MATCH_REWARD', label, fixtureId);
+      if (c.id === homeId) await applyTransaction(admin, c.id, LEAGUE_HOME_INCOME, 'MATCH_INCOME', 'Доход с домашнего матча', fixtureId);
+      await applyTransaction(admin, c.id, -LEAGUE_WAGE_PER_ROUND, 'WAGES', 'Зарплаты за тур', fixtureId);
+    }
   }
 
-  return { userFixtureId: userFx.id, round };
+  // Статистика игроков + состояние (fitness/morale/form/травмы) — один раз.
+  await applyMatchAftermath(admin, fixtureId, locked.season_id, homeId, awayId, sim, friendly);
+  return true;
+}
+
+// Пере-собрать матч детерминированно по seed и применить статы+состояние игроков.
+async function applyMatchAftermath(
+  admin: Admin, fixtureId: string, _seasonId: string, homeId: string, awayId: string,
+  sim: { seed: number; home_score: number; away_score: number }, friendly: boolean,
+) {
+  const subs = await loadSubmissions(admin, fixtureId);
+  const homeSnap = subs.get(homeId), awaySnap = subs.get(awayId);
+  if (!homeSnap || !awaySnap) return;
+  const home = await buildTeamFromSubmission(admin, homeId, homeSnap);
+  const away = await buildTeamFromSubmission(admin, awayId, awaySnap);
+  const result = simulateMatch(home, away, sim.seed); // тот же seed → тот же результат/contributions
+
+  // Статистика игроков (накопительно)
+  const ids = Object.keys(result.contributions);
+  if (ids.length) {
+    const { data: existing } = await admin.from('player_stats').select('*').in('player_id', ids);
+    const prevMap = new Map((existing ?? []).map((s) => [s.player_id, s]));
+    await admin.from('player_stats').upsert(ids.map((id) => {
+      const c = result.contributions[id]; const p = prevMap.get(id);
+      return {
+        player_id: id,
+        appearances: (p?.appearances ?? 0) + 1, minutes: (p?.minutes ?? 0) + c.minutes,
+        goals: (p?.goals ?? 0) + c.goals, assists: (p?.assists ?? 0) + c.assists,
+        yellow_cards: (p?.yellow_cards ?? 0) + c.yellow, red_cards: (p?.red_cards ?? 0) + c.red,
+        clean_sheets: (p?.clean_sheets ?? 0) + c.cleanSheet,
+        rating_sum: Number(p?.rating_sum ?? 0) + c.rating, rating_count: (p?.rating_count ?? 0) + 1,
+        updated_at: new Date().toISOString(),
+      };
+    }), { onConflict: 'player_id' });
+  }
+
+  try { await updatePlayerConditions(admin, home, away, result, sim.seed, friendly); }
+  catch (e) { console.error('player condition update skipped (run migration 0010?):', e); }
 }
 
 // Обновить состояние игроков после матча: fitness, morale, form, травмы.
-async function updatePlayerConditions(admin: Admin, home: EngineTeam, away: EngineTeam, result: MatchResult, seed: number) {
+async function updatePlayerConditions(admin: Admin, home: EngineTeam, away: EngineTeam, result: MatchResult, seed: number, friendly: boolean) {
   const rnd = (() => { let a = (seed ^ 0x9e3779b9) >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })();
+  const fitMul = friendly ? FRIENDLY_FITNESS_MULTIPLIER : 1;
+  const injMul = friendly ? FRIENDLY_INJURY_MULTIPLIER : 1;
   const injuredIds = new Set(result.events.filter((e) => e.type === 'injury').map((e) => e.playerId!));
   const sides: { team: EngineTeam; gf: number; ga: number }[] = [
     { team: home, gf: result.homeScore, ga: result.awayScore },
@@ -210,8 +231,7 @@ async function updatePlayerConditions(admin: Admin, home: EngineTeam, away: Engi
     const intensity = 0.8 + (team.tempo / 100) * 0.3 + (team.aggression / 100) * 0.2;
     const all = [...team.starters, ...team.bench];
     const { data: rowsDb } = await admin.from('players')
-      .select('id, fitness, morale, form, injury_matches_remaining')
-      .in('id', all.map((p) => p.id));
+      .select('id, fitness, morale, form, injury_matches_remaining').in('id', all.map((p) => p.id));
     const dbById = new Map((rowsDb ?? []).map((r) => [r.id, r]));
 
     for (const p of all) {
@@ -222,28 +242,22 @@ async function updatePlayerConditions(admin: Admin, home: EngineTeam, away: Engi
       let inj = Number(db?.injury_matches_remaining ?? 0);
       const c = result.contributions[p.id];
 
-      // Восстановление за «отдых» между матчами
       inj = Math.max(0, inj - 1);
       fitness = Math.min(100, fitness + FITNESS_RECOVERY);
 
       if (c) {
-        // Играл — усталость по минутам, темпу/прессингу, физике
         const minutesFactor = c.minutes / 90;
         const physicalResistance = 1 - (p.physical - 50) / 200;
-        const loss = Math.round(FITNESS_MATCH_LOSS_BASE * minutesFactor * intensity * physicalResistance);
+        const loss = Math.round(FITNESS_MATCH_LOSS_BASE * minutesFactor * intensity * physicalResistance * fitMul);
         fitness = Math.max(0, fitness - loss);
-        // Мораль: результат + гол/красная
-        let md = moraleDelta;
+        let md = friendly ? Math.round(moraleDelta / 2) : moraleDelta;
         if (c.goals > 0) md += MORALE_GOAL_BONUS;
         if (c.red > 0) md += MORALE_RED_PENALTY;
         morale = Math.max(0, Math.min(100, morale + md));
-        // Форма: скользящая к оценке за матч
         form = Math.max(1, Math.min(10, form * (1 - FORM_WEIGHT_NEW) + c.rating * FORM_WEIGHT_NEW));
       }
 
-      // Новая травма в этом матче
-      const isInjured = injuredIds.has(p.id);
-      if (isInjured) inj = rollInjuryDuration(rnd);
+      if (injuredIds.has(p.id) && injMul > 0) inj = rollInjuryDuration(rnd);
 
       await admin.from('players').update({
         fitness, morale, form: Math.round(form * 10) / 10,
@@ -257,7 +271,7 @@ async function updatePlayerConditions(admin: Admin, home: EngineTeam, away: Engi
 async function buildLineupSnapshot(
   admin: Admin, homeId: string, awayId: string,
   home: { starters: { name: string; slot: string | null; position: string }[] },
-  away: { starters: { name: string; slot: string | null; position: string }[] }
+  away: { starters: { name: string; slot: string | null; position: string }[] },
 ) {
   type TacticRow = { club_id: string; formation_id: string; custom_positions?: Record<string, { x: number; y: number }> };
   let tacticsRows: TacticRow[] | null = null;
@@ -273,18 +287,12 @@ async function buildLineupSnapshot(
   const { data: formations } = await admin.from('formations').select('id, slots');
   const slotsByForm = new Map((formations ?? []).map((f) => [f.id, f.slots as { slot: string; x: number; y: number; pos?: PositionType }[]]));
 
-  // Раскладываем стартеров по слотам схемы ПО ПОЗИЦИИ (как на экране тактики)
-  const SLOT_POS: Record<string, PositionType> = {
-    GK:'GK', LB:'DEF',LCB:'DEF',CB:'DEF',RCB:'DEF',RB:'DEF',LWB:'DEF',RWB:'DEF',
-    CDM:'MID',LCM:'MID',CM:'MID',RCM:'MID',CAM:'MID',LM:'MID',RM:'MID',
-    LW:'FWD',RW:'FWD',LST:'FWD',ST:'FWD',RST:'FWD',CF:'FWD',
-  };
   const positioned = (clubId: string, starters: { name: string; slot: string | null; position: string }[]) => {
     const slots = slotsByForm.get(formIdByClub.get(clubId) ?? '4-4-2') ?? [];
     const custom = customByClub.get(clubId) ?? {};
     const used = new Set<number>();
     return slots.map((s) => {
-      const need = s.pos ?? SLOT_POS[s.slot] ?? 'MID';
+      const need = s.pos ?? SLOT_TO_POS[s.slot] ?? 'MID';
       let idx = starters.findIndex((x, i) => !used.has(i) && x.position === need);
       if (idx === -1) idx = starters.findIndex((_, i) => !used.has(i));
       if (idx >= 0) used.add(idx);

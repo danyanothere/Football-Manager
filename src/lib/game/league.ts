@@ -108,9 +108,12 @@ export async function ensureSeason(admin: Admin): Promise<{ id: string; created:
 export async function awardSeasonIfComplete(admin: Admin) {
   const { data: season } = await admin.from('seasons').select('id, number').eq('is_current', true).maybeSingle();
   if (!season) return;
-  const { count: scheduled } = await admin.from('fixtures').select('id', { count: 'exact', head: true }).eq('season_id', season.id).eq('status', 'scheduled');
-  const { count: finished } = await admin.from('fixtures').select('id', { count: 'exact', head: true }).eq('season_id', season.id).eq('status', 'finished');
-  if ((scheduled ?? 0) > 0 || (finished ?? 0) === 0) return; // сезон ещё идёт
+  // Сезон завершён только когда ВСЕ фикстуры опубликованы (терминальны).
+  const { count: pending } = await admin.from('fixtures').select('id', { count: 'exact', head: true })
+    .eq('season_id', season.id).not('lifecycle', 'in', '(published,cancelled)');
+  const { count: published } = await admin.from('fixtures').select('id', { count: 'exact', head: true })
+    .eq('season_id', season.id).eq('lifecycle', 'published');
+  if ((pending ?? 0) > 0 || (published ?? 0) === 0) return; // сезон ещё идёт
 
   const { data: rows } = await admin.from('season_clubs').select('*').eq('season_id', season.id);
   const table = [...(rows ?? [])].sort((a, b) => b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf);

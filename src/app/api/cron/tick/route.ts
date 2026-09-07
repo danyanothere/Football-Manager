@@ -3,7 +3,7 @@
 // симулирует их на сервере — браузер пользователя для этого не нужен.
 import { NextResponse, type NextRequest } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { simulateFixture } from '@/lib/game/runMatch';
+import { resolveEligibleFixtures } from '@/lib/game/orchestrator';
 import { awardSeasonIfComplete } from '@/lib/game/league';
 
 export const dynamic = 'force-dynamic';
@@ -21,29 +21,15 @@ export async function GET(req: NextRequest) {
   }
 
   const admin = createAdminClient();
-  const now = new Date().toISOString();
 
-  // Матчи, чьё время наступило и которые ещё не сыграны
-  const { data: due } = await admin
-    .from('fixtures')
-    .select('id, season_id, home_club_id, away_club_id, seed')
-    .eq('status', 'scheduled')
-    .lte('scheduled_at', now)
-    .order('scheduled_at', { ascending: true })
-    .limit(20); // не более 20 за один тик
-
-  const played: string[] = [];
-  for (const fx of due ?? []) {
-    try {
-      const r = await simulateFixture(admin, fx);
-      played.push(`${fx.id}: ${r.homeScore}-${r.awayScore}`);
-    } catch (e) {
-      console.error('sim error', fx.id, e);
-    }
-  }
+  // Оркестратор: bot-submissions, дедлайн-фолбэк, симуляция готовых, публикация.
+  // Идемпотентно — повторный вызов не создаёт дублей симуляций/наград.
+  let resolved = 0;
+  try { const r = await resolveEligibleFixtures(admin); resolved = r.resolved; }
+  catch (e) { console.error('orchestrator error', e); }
 
   // Если сезон завершён — начислить призовые и закрыть его
   try { await awardSeasonIfComplete(admin); } catch (e) { console.error('season award', e); }
 
-  return NextResponse.json({ ok: true, played: played.length, details: played });
+  return NextResponse.json({ ok: true, resolved });
 }
