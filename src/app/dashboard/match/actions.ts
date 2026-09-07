@@ -40,24 +40,29 @@ export async function submitLineup(formData: FormData) {
   redirect('/dashboard/match?waiting=1');
 }
 
-async function recordAndRedirect(fixtureId: string, mode: 'complete' | 'skip') {
+async function recordAndReport(fixtureId: string, mode: 'complete' | 'skip') {
   const { user } = await requireClub();
   const admin = createAdminClient();
   await recordView(admin, fixtureId, user.id, mode);
-  const { data: fx } = await admin.from('fixtures').select('kind').eq('id', fixtureId).maybeSingle();
   revalidatePath('/dashboard/match');
   revalidatePath('/dashboard');
-  redirect(fx?.kind === 'friendly' ? '/dashboard/match' : '/dashboard/round');
+  // Всегда ведём в отчёт этого матча (если опубликован); диспетчер разберётся.
+  redirect(`/dashboard/match/${fixtureId}/report`);
 }
 
-// Отметить, что пользователь досмотрел матч.
+// Досмотрел матч → к отчёту.
 export async function markViewed(formData: FormData) {
-  await recordAndRedirect(String(formData.get('fixtureId') ?? ''), 'complete');
+  await recordAndReport(String(formData.get('fixtureId') ?? ''), 'complete');
 }
 
-// Пропустить просмотр — сразу показать результат (без пересимуляции).
+// Пропустить просмотр (без пересимуляции) → к отчёту.
 export async function skipMatch(formData: FormData) {
-  await recordAndRedirect(String(formData.get('fixtureId') ?? ''), 'skip');
+  await recordAndReport(String(formData.get('fixtureId') ?? ''), 'skip');
+}
+
+// Явное решение пользователя «Симулировать мгновенно» → сразу отчёт.
+export async function instantSimulate(formData: FormData) {
+  await recordAndReport(String(formData.get('fixtureId') ?? ''), 'skip');
 }
 
 // Быстрый товарищеский матч против бота (единый pipeline: submission → resolve).

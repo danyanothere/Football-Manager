@@ -1,97 +1,83 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { overall, type Player } from '@/lib/game/types';
-import type { TeamMatchStats } from '@/lib/game/engine';
-import MatchViewer from '@/components/MatchViewer';
-import { markViewed, skipMatch } from '../actions';
-import { Eye, SkipForward } from 'lucide-react';
+import { ClubBadge } from '@/components/ui';
+import { instantSimulate } from '../actions';
+import { Play, Zap, Loader } from 'lucide-react';
 
 type ClubMeta = { name: string; short_name: string; primary_color: string; secondary_color: string };
-type RP = { name: string; x: number; y: number; position: string };
-type Lineups = { home: { players: RP[] }; away: { players: RP[] } };
 
-async function meta(supabase: Awaited<ReturnType<typeof createClient>>, clubId: string) {
-  const [{ data: tactics }, { data: lineup }] = await Promise.all([
-    supabase.from('tactics').select('formation_id').eq('club_id', clubId).maybeSingle(),
-    supabase.from('lineup_slots').select('players(*)').eq('club_id', clubId).eq('is_starter', true),
-  ]);
-  const starters = (lineup ?? []).map((l) => l.players as unknown as Player);
-  const ovr = starters.length ? Math.round(starters.reduce((s, p) => s + overall(p), 0) / starters.length) : null;
-  return { formation: tactics?.formation_id ?? null, ovr };
-}
-
-export default async function MatchPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ round?: string }> }) {
+// Диспетчер состояний матча: направляет в prepare / gate / live / report.
+export default async function MatchDispatcher({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { round } = await searchParams;
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect('/login');
 
-  const { data: fixture } = await supabase
+  const { data: fx } = await supabase
     .from('fixtures')
-    .select('id, home_club_id, away_club_id, lifecycle, kind, snapshot, home:home_club_id(name, short_name, primary_color, secondary_color), away:away_club_id(name, short_name, primary_color, secondary_color)')
+    .select('id, home_club_id, away_club_id, lifecycle, kind, home:home_club_id(name, short_name, primary_color, secondary_color), away:away_club_id(name, short_name, primary_color, secondary_color)')
     .eq('id', id).maybeSingle();
-  if (!fixture) redirect('/dashboard');
+  if (!fx) redirect('/dashboard');
+
+  // Завершённый матч — это ОТЧЁТ, а не старт нового матча.
+  if (fx.lifecycle === 'published') redirect(`/dashboard/match/${id}/report`);
 
   const { data: myClub } = await supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle();
-  const isParticipant = myClub && (fixture.home_club_id === myClub.id || fixture.away_club_id === myClub.id);
-  const published = fixture.lifecycle === 'published';
-  // Доступ: идущий/скрытый матч виден только участнику; опубликованный — всем.
-  if (!published && !isParticipant) redirect('/dashboard/match');
+  const isParticipant = myClub && (fx.home_club_id === myClub.id || fx.away_club_id === myClub.id);
+  if (!isParticipant) redirect('/dashboard/match'); // чужой незавершённый матч не показываем
 
-  const home = fixture.home as unknown as ClubMeta;
-  const away = fixture.away as unknown as ClubMeta;
+  // Ещё не готов — готовим состав в Матч-центре.
+  if (['scheduled', 'waiting'].includes(fx.lifecycle)) redirect('/dashboard/match');
 
-  // Составы: из публичного снимка (после публикации) или приватно из симуляции.
-  let lineups: Lineups | undefined;
-  let stats: { home: TeamMatchStats; away: TeamMatchStats } | null = null;
-  if (published) {
-    const snap = fixture.snapshot as { lineups?: Lineups; stats?: { home: TeamMatchStats; away: TeamMatchStats } } | null;
-    lineups = snap?.lineups; stats = snap?.stats ?? null;
-  } else {
-    const admin = createAdminClient();
-    const { data: sim } = await admin.from('fixture_simulations').select('lineups').eq('fixture_id', id).maybeSingle();
-    lineups = (sim?.lineups as Lineups) ?? undefined; // stats скрыты до публикации (без спойлера)
+  const home = fx.home as unknown as ClubMeta;
+  const away = fx.away as unknown as ClubMeta;
+
+  // Идёт расчёт
+  if (fx.lifecycle === 'simulating') {
+    return (
+      <div className="app-content max-w-[560px]">
+        <MatchHead home={home} away={away} />
+        <div className="flex flex-col items-center gap-3 py-10 text-center">
+          <Loader size={26} className="animate-spin text-[var(--accent)]" />
+          <p className="text-sm text-[var(--text-muted)]">Матч рассчитывается…</p>
+        </div>
+      </div>
+    );
   }
 
-  const [hMeta, aMeta] = await Promise.all([meta(supabase, fixture.home_club_id), meta(supabase, fixture.away_club_id)]);
-  const showViewerActions = isParticipant && !published; // можно завершить/пропустить
-
+  // simulated_hidden → «Матч готов»: Смотреть или Симулировать мгновенно
   return (
-    <div className="app-content max-w-[880px]">
-      <div className="flex items-center justify-between mb-5">
-        <Link href="/dashboard/match" className="text-sm text-[var(--text-muted)] hover:text-[var(--text-primary)]">← К матчам</Link>
-        <span className="eyebrow">Матч-центр</span>
-      </div>
-
-      {lineups ? (
-        <MatchViewer
-          fixtureId={fixture.id}
-          homeClubId={fixture.home_club_id}
-          myClubId={myClub?.id ?? null}
-          home={{ name: home.name, short: home.short_name, color: home.primary_color, textColor: home.secondary_color, formation: hMeta.formation, ovr: hMeta.ovr, players: lineups.home.players }}
-          away={{ name: away.name, short: away.short_name, color: away.primary_color, textColor: away.secondary_color, formation: aMeta.formation, ovr: aMeta.ovr, players: lineups.away.players }}
-          stats={stats as unknown as { home: Record<string, number>; away: Record<string, number> } ?? null}
-          roundResultsHref={published && round ? '/dashboard/round' : undefined}
-        />
-      ) : (
-        <p className="text-sm text-[var(--text-muted)] py-10 text-center">Нет данных матча для просмотра.</p>
-      )}
-
-      {showViewerActions && (
-        <div className="mt-5 flex flex-wrap gap-3 justify-center">
-          <form action={markViewed}>
-            <input type="hidden" name="fixtureId" value={fixture.id} />
-            <button className="btn btn-primary"><Eye size={16} /> Досмотрел — к итогам</button>
-          </form>
-          <form action={skipMatch}>
-            <input type="hidden" name="fixtureId" value={fixture.id} />
-            <button className="btn btn-secondary"><SkipForward size={16} /> Пропустить просмотр</button>
-          </form>
+    <div className="app-content max-w-[560px]">
+      <div className="rounded-[var(--radius-lg)] border border-[var(--border)] overflow-hidden"
+        style={{ background: 'linear-gradient(160deg, var(--surface-2), var(--surface))' }}>
+        <div className="px-6 py-3 border-b border-[var(--border)]"><span className="eyebrow">Матч готов</span></div>
+        <div className="px-8 py-9">
+          <MatchHead home={home} away={away} plain />
+          <p className="text-center text-sm text-[var(--text-muted)] mt-2 mb-6">Как хочешь узнать результат?</p>
+          <div className="flex flex-col sm:flex-row gap-3 justify-center">
+            <Link href={`/dashboard/match/${id}/live`} className="btn btn-primary flex-1 justify-center"><Play size={16} /> Смотреть матч</Link>
+            <form action={instantSimulate} className="flex-1">
+              <input type="hidden" name="fixtureId" value={id} />
+              <button className="btn btn-secondary w-full justify-center"><Zap size={16} /> Симулировать мгновенно</button>
+            </form>
+          </div>
         </div>
-      )}
+      </div>
+    </div>
+  );
+}
+
+function MatchHead({ home, away, plain }: { home: ClubMeta; away: ClubMeta; plain?: boolean }) {
+  return (
+    <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-6 ${plain ? '' : 'mb-6'}`}>
+      {[home, away].map((t, i) => (
+        <div key={i} className={`flex flex-col items-center gap-2 text-center ${i === 0 ? '' : 'order-3'}`}>
+          <ClubBadge short={t.short_name} primary={t.primary_color} secondary={t.secondary_color} size={56} />
+          <div className="font-semibold text-sm">{t.name}</div>
+        </div>
+      ))}
+      <div className="order-2 stat-num text-2xl text-[var(--text-muted)] tracking-widest">VS</div>
     </div>
   );
 }

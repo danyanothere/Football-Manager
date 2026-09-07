@@ -60,13 +60,14 @@ function liveStats(revealed: REvent[], homeClubId: string) {
 }
 
 export default function MatchViewer({
-  fixtureId, homeClubId, myClubId, home, away, stats, warnings, roundResultsHref,
+  fixtureId, homeClubId, myClubId, home, away, stats, warnings, roundResultsHref, reportHref,
 }: {
   fixtureId: string; homeClubId: string; myClubId: string | null;
   home: Team; away: Team;
   stats?: { home: Record<string, number>; away: Record<string, number> } | null;
   warnings?: string[];
   roundResultsHref?: string;
+  reportHref?: string;
 }) {
   const [phase, setPhase] = useState<Phase>('PRE');
   const [halfDur, setHalfDur] = useState(60); // сек на тайм (≈2 мин на матч)
@@ -484,7 +485,12 @@ export default function MatchViewer({
 
       {phase === 'FULL' && (
         <div className="mt-6 flex gap-3">
-          {roundResultsHref ? (
+          {reportHref ? (
+            <>
+              <Link href="/dashboard/table" className="btn btn-secondary flex-1 justify-center">Таблица</Link>
+              <Link href={reportHref} className="btn btn-primary flex-1 justify-center">К отчёту <ChevronRight size={16} /></Link>
+            </>
+          ) : roundResultsHref ? (
             <>
               <Link href="/dashboard/table" className="btn btn-secondary flex-1 justify-center">Таблица</Link>
               <Link href={roundResultsHref} className="btn btn-primary flex-1 justify-center">Результаты тура <ChevronRight size={16} /></Link>
