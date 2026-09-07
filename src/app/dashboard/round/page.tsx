@@ -2,7 +2,8 @@ import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { PageHeader, ClubBadge } from '@/components/ui';
-import { Trophy, AlertTriangle, ArrowRightLeft, Goal, ShieldAlert, Wallet, ChevronRight } from 'lucide-react';
+import { Trophy, AlertTriangle, ArrowRightLeft, Goal, ShieldAlert, Wallet, ChevronRight, Star } from 'lucide-react';
+import PlayerAvatar from '@/components/PlayerAvatar';
 
 const Crest = ClubBadge;
 type ClubMeta = { id?: string; name: string; short_name: string; primary_color: string; secondary_color: string };
@@ -22,7 +23,7 @@ export default async function RoundPage() {
 
   // Последний сыгранный матч пользователя → определяем тур
   const { data: mine } = await supabase.from('fixtures')
-    .select('id, round, home_club_id, away_club_id, home_score, away_score')
+    .select('id, round, home_club_id, away_club_id, home_score, away_score, snapshot')
     .eq('season_id', season.id).eq('status', 'finished')
     .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
     .order('round', { ascending: false }).order('created_at', { ascending: false }).limit(1);
@@ -44,13 +45,20 @@ export default async function RoundPage() {
     .select('minute, type, club_id, player_id, detail').eq('fixture_id', userFx.id).order('minute', { ascending: true });
   const events = (eventsRaw ?? []) as Ev[];
 
-  // Имена игроков, участвовавших в ключевых событиях
-  const pids = [...new Set(events.filter((e) => e.player_id).map((e) => e.player_id!))];
+  // Игрок матча — по сохранённым рейтингам
+  const ratings = ((userFx.snapshot as { ratings?: Record<string, number> } | null)?.ratings ?? {}) as Record<string, number>;
+  const motmEntry = Object.entries(ratings).sort((a, b) => b[1] - a[1])[0];
+  const motmId = motmEntry?.[0];
+
+  // Имена/аватары игроков событий + MOTM
+  const pids = [...new Set([...events.filter((e) => e.player_id).map((e) => e.player_id!), ...(motmId ? [motmId] : [])])];
   const { data: playersData } = pids.length
-    ? await supabase.from('players').select('id, first_name, last_name').in('id', pids)
+    ? await supabase.from('players').select('id, first_name, last_name, avatar_url').in('id', pids)
     : { data: [] };
+  const byId = new Map((playersData ?? []).map((p) => [p.id, p]));
   const nameById = new Map((playersData ?? []).map((p) => [p.id, `${p.first_name} ${p.last_name}`.trim()]));
   const lastName = (id: string | null) => (id && nameById.get(id)?.split(' ').slice(-1)[0]) || '—';
+  const motm = motmId ? byId.get(motmId) : null;
 
   // Разбор по типам (моя команда)
   const goals = events.filter((e) => e.type === 'goal');
@@ -160,6 +168,19 @@ export default async function RoundPage() {
 
         {/* Показатели + причины */}
         <div className="space-y-5">
+          {motm && motmEntry && (
+            <div className="rounded-[var(--radius-lg)] border border-[var(--accent-border)] p-5" style={{ background: 'var(--accent-soft)' }}>
+              <div className="eyebrow mb-3 flex items-center gap-2" style={{ color: 'var(--accent)' }}><Star size={14} /> Игрок матча</div>
+              <div className="flex items-center gap-3">
+                <PlayerAvatar player={motm} size="lg" />
+                <div>
+                  <div className="font-semibold text-lg">{motm.first_name} {motm.last_name}</div>
+                  <div className="stat-num text-2xl" style={{ color: 'var(--accent)' }}>{motmEntry[1].toFixed(1)}</div>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="rounded-[var(--radius-lg)] border border-[var(--border)] p-5">
             <h3 className="mb-3 flex items-center gap-2"><Trophy size={16} className="text-[var(--accent)]" /> Лучшие игроки</h3>
             {topPerformers.length === 0 ? (

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
-import { LayoutDashboard, Users, ClipboardList, Target, Repeat, Coins, Dumbbell, Goal, Trophy, Wallet, ShieldCheck, LogOut, Menu, X, CalendarDays, Inbox } from 'lucide-react';
+import { LayoutDashboard, Users, ClipboardList, Target, Repeat, Coins, Dumbbell, Goal, Trophy, Wallet, ShieldCheck, LogOut, Menu, X, CalendarDays, Inbox, Swords } from 'lucide-react';
 import { signOut } from '@/app/login/actions';
 import { createClient } from '@/lib/supabase/client';
 import { ClubBadge, type BadgeShape, type BadgeStyle } from './ui';
@@ -21,6 +21,7 @@ const NAV = [
   { href: '/dashboard/training', label: 'Тренировки', Icon: Dumbbell },
   { href: '/dashboard/match', label: 'Матч', Icon: Goal },
   { href: '/dashboard/calendar', label: 'Календарь', Icon: CalendarDays },
+  { href: '/dashboard/challenges', label: 'Вызовы', Icon: Swords },
   { href: '/dashboard/table', label: 'Таблица', Icon: Trophy },
   { href: '/dashboard/inbox', label: 'Входящие', Icon: Inbox, badgeKey: 'unread' as const },
   { href: '/dashboard/finance', label: 'Финансы', Icon: Wallet },
