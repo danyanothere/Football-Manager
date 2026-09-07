@@ -2,6 +2,65 @@
 
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+
+// Объединённое сохранение: состав (основа+запас+слоты) + тактика — за один вызов.
+export async function saveTeam(formData: FormData): Promise<{ ok?: boolean; error?: string }> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: 'Не авторизован' };
+  const { data: club } = await supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle();
+  if (!club) return { error: 'Нет клуба' };
+
+  const formationId = String(formData.get('formation_id'));
+  const style = String(formData.get('style'));
+  const defensive_line = Number(formData.get('defensive_line'));
+  const tempo = Number(formData.get('tempo'));
+  const aggression = Number(formData.get('aggression'));
+  let custom_positions: Record<string, { x: number; y: number }> = {};
+  let assignment: Record<string, string> = {}; // slot -> player_id
+  let bench: string[] = [];
+  try { custom_positions = JSON.parse(String(formData.get('custom_positions') ?? '{}')); } catch {}
+  try { assignment = JSON.parse(String(formData.get('assignment') ?? '{}')); } catch {}
+  try { bench = JSON.parse(String(formData.get('bench') ?? '[]')); } catch {}
+
+  const starterIds = Object.values(assignment);
+  // Валидация
+  if (starterIds.length !== 11) return { error: `В основе ${starterIds.length} из 11 игроков.` };
+  if (new Set(starterIds).size !== 11) return { error: 'Игрок задублирован в составе.' };
+
+  // Игроки клуба (через admin — надёжно, но проверяем принадлежность)
+  const admin = createAdminClient();
+  const { data: players } = await admin.from('players')
+    .select('id, position, is_injured, club_id').eq('club_id', club.id);
+  const byId = new Map((players ?? []).map((p) => [p.id, p]));
+  for (const pid of [...starterIds, ...bench]) {
+    if (!byId.has(pid)) return { error: 'Игрок не принадлежит клубу.' };
+  }
+  // Вратарь на слоте GK обязателен и должен быть настоящим GK
+  const gkId = assignment['GK'];
+  if (!gkId || byId.get(gkId)?.position !== 'GK') return { error: 'Поставьте настоящего вратаря на позицию GK.' };
+  // Травмированные не выходят в старте
+  const injured = starterIds.filter((id) => byId.get(id)?.is_injured);
+  if (injured.length) return { error: 'В основе есть травмированные игроки — замените их.' };
+
+  // Пересобираем расстановку и тактику. (delete+insert; порядок важен.)
+  const rows: { club_id: string; player_id: string; slot: string | null; is_starter: boolean; order_no: number }[] = [];
+  for (const [slot, pid] of Object.entries(assignment)) rows.push({ club_id: club.id, player_id: pid, slot, is_starter: true, order_no: 0 });
+  bench.forEach((pid, i) => rows.push({ club_id: club.id, player_id: pid, slot: null, is_starter: false, order_no: i }));
+
+  await admin.from('lineup_slots').delete().eq('club_id', club.id);
+  const { error: insErr } = await admin.from('lineup_slots').insert(rows);
+  if (insErr) return { error: 'Не удалось сохранить состав.' };
+
+  const base = { club_id: club.id, formation_id: formationId, style, defensive_line, tempo, aggression, updated_at: new Date().toISOString() };
+  const { error: upErr } = await admin.from('tactics').upsert({ ...base, custom_positions }, { onConflict: 'club_id' });
+  if (upErr) await admin.from('tactics').upsert(base, { onConflict: 'club_id' });
+
+  revalidatePath('/dashboard/tactics');
+  revalidatePath('/dashboard');
+  return { ok: true };
+}
 
 export async function saveTactics(formData: FormData) {
   const supabase = await createClient();

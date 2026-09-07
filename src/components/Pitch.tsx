@@ -16,6 +16,8 @@ type PitchPlayer = {
   textColor: string;
   glow?: boolean;   // активный игрок (у мяча) — акцентная подсветка
   gk?: boolean;     // индикатор вратаря
+  warn?: boolean;   // не на своей позиции — предупреждающее кольцо
+  danger?: boolean; // грубая ошибка (напр. не вратарь на GK)
   onClick?: (id: string) => void;
 };
 
@@ -143,6 +145,11 @@ export default function Pitch({
                 style={{ transition: animate ? 'cx 0.6s ease, cy 0.6s ease' : undefined }} />
               {/* акцентная подсветка активного игрока */}
               {p.glow && <circle cx={cx} cy={cy} r="28" fill="none" stroke="#29e68c" strokeWidth="2.5" opacity="0.85" />}
+              {/* предупреждение «не на своей позиции» / грубая ошибка */}
+              {(p.warn || p.danger) && !p.glow && (
+                <circle cx={cx} cy={cy} r="28" fill="none" stroke={p.danger ? '#ff6374' : '#f2b84b'} strokeWidth="2.5"
+                  strokeDasharray="4 4" opacity="0.9" />
+              )}
               {/* тёмный токен с цветным ободком */}
               <circle cx={cx} cy={cy} r={p.glow ? 25 : 24} fill="#0b1712" stroke={p.gk ? '#f2b84b' : p.color} strokeWidth={p.gk ? 3.5 : 3}
                 style={{ transition: animate ? 'cx 0.6s ease, cy 0.6s ease' : undefined }} />
