@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Play, Pause, ChevronRight } from 'lucide-react';
+import { Play, Pause, ChevronRight, Goal, Square, HeartPulse, ArrowLeftRight, Flag, CornerUpRight, ShieldAlert, Target, type LucideIcon } from 'lucide-react';
 import Pitch from './Pitch';
 import { ClubBadge } from './ui';
 import { MATCH_WIN_REWARD, MATCH_DRAW_REWARD, MATCH_LOSS_REWARD } from '@/lib/game/economy';
@@ -24,6 +24,35 @@ const HALF_OPTS = [{ label: '2 мин', v: 120 }, { label: '5 мин', v: 300 },
 const initials = (name: string) => { const p = name.trim().split(/\s+/); return ((p[0]?.[0] ?? '') + (p[1]?.[0] ?? '')).toUpperCase() || (p[0]?.[0] ?? '?').toUpperCase(); };
 const surname = (name: string) => name.trim().split(/\s+/).slice(-1)[0] ?? '';
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+// Иконка + цвет события ленты (иконки из lucide, без эмодзи)
+const EVENT_META: Record<string, { Icon: LucideIcon; color: string; fill?: boolean }> = {
+  goal: { Icon: Goal, color: 'var(--accent)' },
+  yellow_card: { Icon: Square, color: '#f2b84b', fill: true },
+  red_card: { Icon: Square, color: 'var(--red)', fill: true },
+  injury: { Icon: HeartPulse, color: 'var(--red)' },
+  substitution: { Icon: ArrowLeftRight, color: 'var(--text-secondary)' },
+  offside: { Icon: Flag, color: 'var(--text-secondary)' },
+  foul: { Icon: ShieldAlert, color: 'var(--text-muted)' },
+  corner: { Icon: CornerUpRight, color: 'var(--text-secondary)' },
+};
+
+// Живая статистика из УЖЕ открытых событий (без спойлера будущего)
+function liveStats(revealed: REvent[], homeClubId: string) {
+  const z = () => ({ shots: 0, onTarget: 0, corners: 0, fouls: 0, offsides: 0 });
+  const h = z(), a = z();
+  for (const e of revealed) {
+    const side = e.clubId === homeClubId ? h : e.clubId ? a : null;
+    if (!side) continue;
+    if (e.type === 'goal') { side.shots++; side.onTarget++; }
+    else if (e.type === 'save') { side.shots++; side.onTarget++; }
+    else if (e.type === 'shot') side.shots++;
+    else if (e.type === 'corner') side.corners++;
+    else if (e.type === 'foul') side.fouls++;
+    else if (e.type === 'offside') side.offsides++;
+  }
+  return { h, a };
+}
 
 export default function MatchViewer({
   fixtureId, homeClubId, myClubId, home, away, stats, warnings, roundResultsHref,
@@ -145,6 +174,22 @@ export default function MatchViewer({
     }
   }, [revealed, homeClubId, phase]);
 
+  // Реакция на угловой — ставим мяч к угловому флажку и подаём в штрафную
+  const lastCornerId = useRef<string | null>(null);
+  useEffect(() => {
+    const corners = revealed.filter((e) => e.type === 'corner');
+    const last = corners[corners.length - 1];
+    if (last && last.id !== lastCornerId.current && sim.current) {
+      lastCornerId.current = last.id;
+      const s = sim.current;
+      const atkHome = last.clubId === homeClubId;
+      const hr = homeAttacksRight(phase);
+      const atkRight = atkHome ? hr : !hr;
+      s.poss = atkHome ? 'home' : 'away';
+      s.ball = { x: atkRight ? 0.98 : 0.02, y: Math.random() < 0.5 ? 0.06 : 0.94, tx: atkRight ? 0.86 : 0.14, ty: 0.5, mode: 'travel' };
+    }
+  }, [revealed, homeClubId, phase]);
+
   // ---- один шаг симуляции (движение) ----
   function stepSim() {
     const s = sim.current!; const ball = s.ball;
@@ -231,20 +276,31 @@ export default function MatchViewer({
   }
 
   // ---- рендер игроков (пересчёт каждый кадр) ----
+  // Удаления: сколько игроков убрать с поля (по открытым красным карточкам)
+  const redsHome = revealed.filter((e) => e.type === 'red_card' && e.clubId === homeClubId).length;
+  const redsAway = revealed.filter((e) => e.type === 'red_card' && e.clubId && e.clubId !== homeClubId).length;
+
   function buildPitchPlayers() {
     const s = sim.current; if (!s) return [];
     const carrierGlobal = s.poss === 'home' ? `h${s.carrier}` : `a${s.carrier}`;
-    const mk = (team: RP[], side: 'h' | 'a', color: string, textColor: string) =>
-      team.map((p, i) => ({
+    const mk = (team: RP[], side: 'h' | 'a', color: string, textColor: string, reds: number) => {
+      // Убираем `reds` последних полевых игроков (команда играет в меньшинстве)
+      let toRemove = reds;
+      const keep = team.map((p, i) => ({ p, i })).reverse().filter(({ p }) => {
+        if (toRemove > 0 && p.pos !== 'GK') { toRemove--; return false; }
+        return true;
+      }).reverse();
+      return keep.map(({ p, i }) => ({
         id: `${side}${i}`, x: p.x, y: p.y, label: p.label, name: surname(p.name),
         color, textColor, gk: p.pos === 'GK', glow: `${side}${i}` === carrierGlobal,
       }));
-    return [...mk(s.home, 'h', home.color, home.textColor), ...mk(s.away, 'a', away.color, away.textColor)];
+    };
+    return [...mk(s.home, 'h', home.color, home.textColor, redsHome), ...mk(s.away, 'a', away.color, away.textColor, redsAway)];
   }
   const pitchPlayers = buildPitchPlayers();
   const ball = sim.current?.ball;
-  const keyEvents = revealed.filter((e) => ['goal', 'yellow_card', 'red_card', 'injury', 'substitution'].includes(e.type)).slice().reverse();
-  const EVENT_ICON: Record<string, string> = { goal: '⚽', yellow_card: '🟨', red_card: '🟥', injury: '🚑', substitution: '🔁' };
+  const FEED_TYPES = ['goal', 'yellow_card', 'red_card', 'injury', 'substitution', 'offside', 'foul', 'corner'];
+  const keyEvents = revealed.filter((e) => FEED_TYPES.includes(e.type)).slice().reverse();
 
   // ---- PRE-MATCH ----
   if (phase === 'PRE') {
@@ -370,6 +426,11 @@ export default function MatchViewer({
         </div>
       )}
 
+      {/* Живая статистика (из открытых событий, без спойлера) */}
+      {(phase === 'FIRST' || phase === 'SECOND' || phase === 'HALF') && (
+        <LiveStatStrip ls={liveStats(revealed, homeClubId)} homeColor={home.color} awayColor={away.color} />
+      )}
+
       {/* Лента событий */}
       <div className="mt-5">
         <h3 className="mb-2">Ход матча</h3>
@@ -377,15 +438,19 @@ export default function MatchViewer({
           <p className="text-sm text-[var(--text-muted)] py-3">{phase === 'FIRST' || phase === 'SECOND' ? 'Идёт матч…' : 'Событий пока нет.'}</p>
         ) : (
           <ol className="space-y-1.5">
-            {keyEvents.map((e, idx) => (
-              <li key={e.id}
-                className={`flex items-start gap-3 rounded-lg px-3 py-2 text-sm ${e.type === 'goal' ? 'border border-[var(--accent-border)]' : 'border border-[var(--border)]'}`}
-                style={{ background: e.type === 'goal' ? 'var(--accent-soft)' : 'var(--surface)', animation: idx === 0 ? 'fadeIn .25s ease' : undefined }}>
-                <span className="w-7 text-right tabular text-[var(--text-muted)]">{e.minute}&apos;</span>
-                <span>{EVENT_ICON[e.type] ?? '•'}</span>
-                <span className={e.type === 'goal' ? 'font-semibold' : ''}>{e.text.replace(/^\d+'\s*/, '')}</span>
-              </li>
-            ))}
+            {keyEvents.map((e, idx) => {
+              const meta = EVENT_META[e.type] ?? { Icon: Target, color: 'var(--text-muted)' };
+              const Icon = meta.Icon;
+              return (
+                <li key={e.id}
+                  className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${e.type === 'goal' ? 'border border-[var(--accent-border)]' : 'border border-[var(--border)]'}`}
+                  style={{ background: e.type === 'goal' ? 'var(--accent-soft)' : 'var(--surface)', animation: idx === 0 ? 'fadeIn .25s ease' : undefined }}>
+                  <span className="w-7 text-right tabular text-[var(--text-muted)] shrink-0">{e.minute}&apos;</span>
+                  <Icon size={15} className="shrink-0" style={{ color: meta.color }} fill={meta.fill ? meta.color : 'none'} />
+                  <span className={e.type === 'goal' ? 'font-semibold' : ''}>{e.text.replace(/^\d+'\s*/, '')}</span>
+                </li>
+              );
+            })}
           </ol>
         )}
       </div>
@@ -395,7 +460,7 @@ export default function MatchViewer({
         <div className="mt-6">
           <h3 className="mb-3">Статистика матча</h3>
           <div className="space-y-3">
-            {([['Владение, %', 'possession', true], ['Удары', 'shots'], ['В створ', 'onTarget'], ['Угловые', 'corners'], ['Фолы', 'fouls']] as const).map(([label, k, bar]) => {
+            {([['Владение, %', 'possession', true], ['Удары', 'shots'], ['В створ', 'onTarget'], ['Угловые', 'corners'], ['Фолы', 'fouls'], ['Офсайды', 'offsides']] as const).map(([label, k, bar]) => {
               const h = stats.home[k] ?? 0, a = stats.away[k] ?? 0; const total = h + a || 1; const hp = Math.round((h / total) * 100);
               return (
                 <div key={k}>
@@ -426,6 +491,36 @@ export default function MatchViewer({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+type LiveSide = { shots: number; onTarget: number; corners: number; fouls: number; offsides: number };
+function LiveStatStrip({ ls, homeColor, awayColor }: { ls: { h: LiveSide; a: LiveSide }; homeColor: string; awayColor: string }) {
+  const rows: [string, keyof LiveSide][] = [
+    ['Удары', 'shots'], ['В створ', 'onTarget'], ['Угловые', 'corners'], ['Фолы', 'fouls'], ['Офсайды', 'offsides'],
+  ];
+  return (
+    <div className="mt-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] px-4 py-3">
+      <div className="eyebrow mb-2.5">Статистика по ходу</div>
+      <div className="space-y-2">
+        {rows.map(([label, k]) => {
+          const h = ls.h[k], a = ls.a[k]; const total = h + a || 1;
+          return (
+            <div key={k}>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="tabular font-semibold">{h}</span>
+                <span className="text-[var(--text-muted)]">{label}</span>
+                <span className="tabular font-semibold">{a}</span>
+              </div>
+              <div className="flex h-1.5 rounded-full overflow-hidden bg-white/10">
+                <div style={{ width: `${(h / total) * 100}%`, background: homeColor }} />
+                <div style={{ width: `${(a / total) * 100}%`, background: awayColor }} className="ml-auto" />
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

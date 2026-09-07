@@ -42,7 +42,7 @@ export type EngineTeam = {
 
 export type MatchEvent = {
   minute: number;
-  type: 'kickoff' | 'goal' | 'shot' | 'save' | 'yellow_card' | 'red_card' | 'injury' | 'substitution' | 'halftime' | 'fulltime' | 'chance';
+  type: 'kickoff' | 'goal' | 'shot' | 'save' | 'yellow_card' | 'red_card' | 'injury' | 'substitution' | 'halftime' | 'fulltime' | 'chance' | 'offside' | 'foul' | 'corner';
   clubId?: string;
   playerId?: string;
   detail?: Record<string, unknown>;
@@ -66,6 +66,7 @@ export type TeamMatchStats = {
   onTarget: number;     // удары в створ
   corners: number;      // угловые
   fouls: number;        // фолы
+  offsides: number;     // офсайды
   yellow: number;       // жёлтые карточки
   red: number;          // красные карточки
 };
@@ -175,8 +176,13 @@ export function simulateMatch(home: EngineTeam, away: EngineTeam, seed: number):
   let homeScore = 0, awayScore = 0;
 
   // Командная статистика матча
-  const blankStats = (): TeamMatchStats => ({ possession: 0, shots: 0, onTarget: 0, corners: 0, fouls: 0, yellow: 0, red: 0 });
+  const blankStats = (): TeamMatchStats => ({ possession: 0, shots: 0, onTarget: 0, corners: 0, fouls: 0, offsides: 0, yellow: 0, red: 0 });
   const stats: Record<'home' | 'away', TeamMatchStats> = { home: blankStats(), away: blankStats() };
+  // Угловой как отдельное событие (не только счётчик)
+  const corner = (side: 'home' | 'away', minute: number) => {
+    stats[side].corners++;
+    events.push({ minute, type: 'corner', clubId: teams[side].clubId, text: `${minute}' Угловой — ${teams[side].name}` });
+  };
   const possSum: Record<'home' | 'away', number> = { home: 0, away: 0 };
 
   events.push({ minute: 0, type: 'kickoff', text: `Стартовый свисток! ${home.name} — ${away.name}` });
@@ -294,7 +300,7 @@ export function simulateMatch(home: EngineTeam, away: EngineTeam, seed: number):
         } else if (rnd() < 0.6) {
           // Удар в створ — сейв вратаря
           stats[side].onTarget++;
-          if (rnd() < 0.35) stats[side].corners++;
+          if (rnd() < 0.35) corner(side, minute);
           ensure(shooter).rating += 0.15;
           if (them.gk) ensure(them.gk).rating += 0.2;
           events.push({
@@ -303,7 +309,7 @@ export function simulateMatch(home: EngineTeam, away: EngineTeam, seed: number):
           });
         } else {
           // Мимо / заблокирован — часто угловой
-          if (rnd() < 0.45) stats[side].corners++;
+          if (rnd() < 0.45) corner(side, minute);
           ensure(shooter).rating += 0.05;
           events.push({
             minute, type: 'shot', clubId: teams[side].clubId, playerId: shooter.id,
@@ -312,9 +318,28 @@ export function simulateMatch(home: EngineTeam, away: EngineTeam, seed: number):
         }
       }
 
+      // Офсайд: ловушка соперника (его высокая линия) + давление/темп атаки.
+      // Высокая линия обороны THEM => больше офсайдов у атакующего side.
+      const themLineOff = teams[opp].defensiveLine;
+      const pOff = 0.018 * controlFactor * (0.7 + (teams[side].tempo / 100) * 0.5)
+        * (1 + Math.max(0, (themLineOff - 50) / 50) * 0.9);
+      if (rnd() < Math.min(0.05, pOff)) {
+        const a = pickAttacker(field[side], rnd);
+        stats[side].offsides++;
+        events.push({
+          minute, type: 'offside', clubId: teams[side].clubId, playerId: a?.id,
+          text: `${minute}' Офсайд — ${a?.name ?? 'нападающий'} (${teams[side].name}) вне игры`,
+        });
+      }
+
       // Фолы (помимо карточек): небольшой шанс, растёт от агрессии
       if (rnd() < 0.03 * (0.6 + teams[side].aggression / 100)) {
         stats[side].fouls++;
+        // Часть фолов попадает в ленту как значимое событие
+        if (rnd() < 0.3) {
+          const f = field[side][Math.floor(rnd() * field[side].length)];
+          events.push({ minute, type: 'foul', clubId: teams[side].clubId, playerId: f?.id, text: `${minute}' Фол — ${f?.name ?? teams[side].name}` });
+        }
       }
 
       // Карточки (реже, зависит от агрессии)

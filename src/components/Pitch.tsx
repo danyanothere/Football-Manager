@@ -37,7 +37,7 @@ export default function Pitch({
 }: {
   players: PitchPlayer[];
   mirror?: boolean;
-  ball?: { x: number; y: number }; // позиция мяча в долях поля 0..1
+  ball?: { x: number; y: number; mode?: string }; // позиция мяча в долях поля 0..1 (+ режим для вращения)
   animate?: boolean; // плавные переходы (для повтора матча)
   onMove?: (id: string, x: number, y: number) => void; // перетаскивание
 }) {
@@ -158,14 +158,45 @@ export default function Pitch({
         })}
       </g>
 
-      {/* Мяч */}
-      {ball && (
-        <circle
-          cx={px(ball.x)} cy={py(ball.y)} r="8"
-          fill="#ffffff" stroke="#04140c" strokeWidth="1.5"
-          style={{ transition: animate ? 'cx 0.5s linear, cy 0.5s linear' : undefined }}
-        />
-      )}
+      {/* Мяч — стилизованный футбольный мяч (панели + тень + лёгкое вращение) */}
+      {ball && <Football cx={px(ball.x)} cy={py(ball.y)} animate={animate} mode={ball.mode} />}
     </svg>
+  );
+}
+
+// Пятиугольник (тёмная центральная панель) + расходящиеся швы + намёки на
+// соседние панели у кромки. Радиус мяча R.
+const R = 9;
+const PENTA = Array.from({ length: 5 }, (_, i) => {
+  const a = (-90 + i * 72) * (Math.PI / 180);
+  return { x: Math.cos(a) * 3.7, y: Math.sin(a) * 3.7, a };
+});
+
+function Football({ cx, cy, animate, mode }: { cx: number; cy: number; animate?: boolean; mode?: string }) {
+  const pentaPath = 'M ' + PENTA.map((p) => `${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(' L ') + ' Z';
+  const dur = mode === 'travel' ? 0.7 : 2.6; // быстрее вращение в полёте (пас/удар)
+  return (
+    <g transform={`translate(${cx} ${cy})`}
+      style={{ transition: animate ? 'transform 0.5s linear' : undefined }}>
+      {/* тень */}
+      <ellipse cx={0} cy={R + 3} rx={R * 0.85} ry={2.6} fill="#000" opacity="0.32" />
+      {/* корпус */}
+      <circle r={R} fill="#f6f8f5" stroke="#0a1a11" strokeWidth="1.4" />
+      {/* вращающиеся панели */}
+      <g>
+        <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur={`${dur}s`} repeatCount="indefinite" />
+        <path d={pentaPath} fill="#12241a" />
+        {PENTA.map((p, i) => (
+          <line key={i} x1={p.x * 1.02} y1={p.y * 1.02} x2={Math.cos(p.a) * R} y2={Math.sin(p.a) * R}
+            stroke="#12241a" strokeWidth="1.15" strokeLinecap="round" />
+        ))}
+        {PENTA.map((p, i) => {
+          const mid = (-90 + (i + 0.5) * 72) * (Math.PI / 180);
+          return <circle key={`e${i}`} cx={Math.cos(mid) * (R - 1.6)} cy={Math.sin(mid) * (R - 1.6)} r={1.5} fill="#12241a" opacity="0.9" />;
+        })}
+      </g>
+      {/* мягкий блик */}
+      <circle cx={-R * 0.3} cy={-R * 0.35} r={R * 0.32} fill="#fff" opacity="0.5" />
+    </g>
   );
 }
