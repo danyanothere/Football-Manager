@@ -2,10 +2,11 @@
 
 import Link from 'next/link';
 import Image from 'next/image';
-import { usePathname } from 'next/navigation';
-import { useState } from 'react';
-import { LayoutDashboard, Users, ClipboardList, Target, Repeat, Coins, Dumbbell, Goal, Trophy, Wallet, ShieldCheck, LogOut, Menu, X } from 'lucide-react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useState, useEffect } from 'react';
+import { LayoutDashboard, Users, ClipboardList, Target, Repeat, Coins, Dumbbell, Goal, Trophy, Wallet, ShieldCheck, LogOut, Menu, X, CalendarDays, Inbox } from 'lucide-react';
 import { signOut } from '@/app/login/actions';
+import { createClient } from '@/lib/supabase/client';
 import { ClubBadge, type BadgeShape, type BadgeStyle } from './ui';
 
 type Club = { name: string; short_name: string; primary_color: string; secondary_color: string; budget: number; badge_shape?: string; badge_style?: string };
@@ -19,16 +20,34 @@ const NAV = [
   { href: '/dashboard/market', label: 'Рынок', Icon: Coins },
   { href: '/dashboard/training', label: 'Тренировки', Icon: Dumbbell },
   { href: '/dashboard/match', label: 'Матч', Icon: Goal },
+  { href: '/dashboard/calendar', label: 'Календарь', Icon: CalendarDays },
   { href: '/dashboard/table', label: 'Таблица', Icon: Trophy },
+  { href: '/dashboard/inbox', label: 'Входящие', Icon: Inbox, badgeKey: 'unread' as const },
   { href: '/dashboard/finance', label: 'Финансы', Icon: Wallet },
 ];
 
 const money = (n: number) => '€' + Number(n).toLocaleString('ru-RU');
 
-export default function Sidebar({ club, isAdmin }: { club: Club | null; isAdmin?: boolean }) {
+export default function Sidebar({ club, isAdmin, userId, unreadCount = 0 }: { club: Club | null; isAdmin?: boolean; userId?: string | null; unreadCount?: number }) {
   const nav_items = isAdmin ? [...NAV, { href: '/dashboard/admin', label: 'Админ', Icon: ShieldCheck }] : NAV;
   const pathname = usePathname();
+  const router = useRouter();
   const [open, setOpen] = useState(false);
+  const unread = unreadCount;
+
+  // Realtime: новое уведомление — сигнал «данные изменились», перечитываем
+  // серверный счётчик (realtime не источник истины). Требует включённого
+  // Realtime на таблице notifications в Supabase; иначе просто ничего не делает.
+  useEffect(() => {
+    if (!userId) return;
+    const supabase = createClient();
+    const ch = supabase
+      .channel(`notif-${userId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` },
+        () => router.refresh())
+      .subscribe();
+    return () => { supabase.removeChannel(ch); };
+  }, [userId, router]);
 
   const isActive = (href: string, exact?: boolean) =>
     exact ? pathname === href : pathname === href || pathname.startsWith(href + '/');
@@ -67,7 +86,11 @@ export default function Sidebar({ club, isAdmin }: { club: Club | null; isAdmin?
             style={active ? { background: 'rgba(255,255,255,0.06)' } : undefined}>
             {active && <span className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-[3px] rounded-full bg-[var(--accent)]" />}
             <n.Icon size={18} className={active ? 'text-[var(--accent)]' : ''} />
-            <span>{n.label}</span>
+            <span className="flex-1">{n.label}</span>
+            {'badgeKey' in n && n.badgeKey === 'unread' && unread > 0 && (
+              <span className="ml-auto min-w-[18px] h-[18px] px-1 grid place-items-center rounded-full bg-[var(--accent)] text-[11px] font-semibold tabular"
+                style={{ color: '#08130d' }}>{unread > 9 ? '9+' : unread}</span>
+            )}
           </Link>
         );
       })}
