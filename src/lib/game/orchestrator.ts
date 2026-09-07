@@ -38,7 +38,9 @@ async function sideState(admin: Admin, fixtureId: string, clubId: string): Promi
 export async function resolveFixture(admin: Admin, fixtureId: string): Promise<string> {
   let fx = await loadFixture(admin, fixtureId);
   if (!fx || fx.lifecycle === LC.PUBLISHED || fx.lifecycle === LC.CANCELLED) return fx?.lifecycle ?? 'missing';
-  if (fx.lifecycle === LC.SIMULATING) return fx.lifecycle; // другой воркер занят
+  // Матч уже рассчитан/считается — готовностью его больше не трогаем,
+  // публикацией занимается tryPublish (иначе можно случайно пересчитать).
+  if (fx.lifecycle === LC.SIMULATING || fx.lifecycle === LC.HIDDEN) return fx.lifecycle;
 
   const now = Date.now();
   let home = await sideState(admin, fx.id, fx.home_club_id);

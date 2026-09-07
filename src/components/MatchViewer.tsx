@@ -20,7 +20,12 @@ type Sim = {
   poss: 'home' | 'away'; carrier: number; actionAt: number;
 };
 
-const HALF_OPTS = [{ label: '2 мин', v: 120 }, { label: '5 мин', v: 300 }, { label: '10 мин', v: 600 }];
+// Длительность ВСЕГО матча в реальном времени (делится на два тайма).
+const DURATION_OPTS = [
+  { label: 'Быстро', hint: '~1 мин', half: 30 },
+  { label: 'Обычно', hint: '~2 мин', half: 60 },
+  { label: 'Подробно', hint: '~4 мин', half: 120 },
+];
 const initials = (name: string) => { const p = name.trim().split(/\s+/); return ((p[0]?.[0] ?? '') + (p[1]?.[0] ?? '')).toUpperCase() || (p[0]?.[0] ?? '?').toUpperCase(); };
 const surname = (name: string) => name.trim().split(/\s+/).slice(-1)[0] ?? '';
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -64,7 +69,7 @@ export default function MatchViewer({
   roundResultsHref?: string;
 }) {
   const [phase, setPhase] = useState<Phase>('PRE');
-  const [halfDur, setHalfDur] = useState(300);
+  const [halfDur, setHalfDur] = useState(60); // сек на тайм (≈2 мин на матч)
   const [speed, setSpeed] = useState(1);
   const [playing, setPlaying] = useState(false);
   const [minute, setMinute] = useState(0);
@@ -338,12 +343,13 @@ export default function MatchViewer({
                   </div>
                 )}
                 <div>
-                  <div className="eyebrow text-center mb-2">Длительность тайма</div>
+                  <div className="eyebrow text-center mb-2">Длительность матча</div>
                   <div className="flex gap-1 p-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] border border-[var(--border)]">
-                    {HALF_OPTS.map((o) => (
-                      <button key={o.v} onClick={() => setHalfDur(o.v)}
-                        className={`px-4 h-9 rounded-[7px] text-sm font-semibold transition ${halfDur === o.v ? 'bg-[var(--accent)] text-[var(--accent-ink)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>
-                        {o.label}
+                    {DURATION_OPTS.map((o) => (
+                      <button key={o.half} onClick={() => setHalfDur(o.half)}
+                        className={`px-4 h-10 rounded-[7px] text-sm font-semibold transition flex flex-col items-center leading-tight ${halfDur === o.half ? 'bg-[var(--accent)] text-[var(--accent-ink)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>
+                        <span>{o.label}</span>
+                        <span className="text-[10px] font-medium opacity-70">{o.hint}</span>
                       </button>
                     ))}
                   </div>

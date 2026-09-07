@@ -102,7 +102,10 @@ export async function simulateReadyFixture(admin: Admin, fx: FixtureLite): Promi
   const homeSnap = subs.get(fx.home_club_id), awaySnap = subs.get(fx.away_club_id);
   if (!homeSnap || !awaySnap) return null; // не готов — оркестратор должен был создать submissions
 
+  // Сид фиксируем СРАЗУ (до расчёта) — повторный вызов даст тот же матч.
   const seed = fx.seed ?? Math.floor(Math.random() * 2_000_000_000);
+  if (fx.seed == null) await admin.from('fixtures').update({ seed }).eq('id', fx.id);
+
   const home = await buildTeamFromSubmission(admin, fx.home_club_id, homeSnap);
   const away = await buildTeamFromSubmission(admin, fx.away_club_id, awaySnap);
   const result = simulateMatch(home, away, seed);
@@ -111,10 +114,13 @@ export async function simulateReadyFixture(admin: Admin, fx: FixtureLite): Promi
   const ratings: Record<string, number> = {};
   for (const [id, c] of Object.entries(result.contributions)) ratings[id] = Math.round(c.rating * 10) / 10;
 
-  // Приватный результат (только service_role)
+  // Приватный результат (только service_role) — ЕДИНСТВЕННЫЙ источник правды.
+  // Вклад игроков кладём в factors, чтобы публикация не пересчитывала движок
+  // (без отдельной миграции — колонка factors уже есть).
   await admin.from('fixture_simulations').upsert({
     fixture_id: fx.id, home_score: result.homeScore, away_score: result.awayScore,
-    seed, stats: result.stats, lineups, factors: null, ratings, simulated_at: new Date().toISOString(),
+    seed, stats: result.stats, lineups, ratings,
+    factors: { contributions: result.contributions }, simulated_at: new Date().toISOString(),
   }, { onConflict: 'fixture_id' });
 
   // События (нужны вьюеру через защищённый API; прямое чтение закрыто до публикации)
@@ -174,80 +180,93 @@ export async function publishFixture(admin: Admin, fixtureId: string): Promise<b
     }
   }
 
-  // Статистика игроков + состояние (fitness/morale/form/травмы) — один раз.
-  await applyMatchAftermath(admin, fixtureId, locked.season_id, homeId, awayId, sim, friendly);
+  // Статистика игроков + состояние — из СОХРАНЁННЫХ данных (без пересчёта движка).
+  await applyMatchAftermath(admin, fixtureId, homeId, awayId, sim, friendly);
   return true;
 }
 
-// Пере-собрать матч детерминированно по seed и применить статы+состояние игроков.
+type Contribution = MatchResult['contributions'][string];
+type SimRow = {
+  seed: number; home_score: number; away_score: number;
+  factors: { contributions?: Record<string, Contribution> } | null;
+};
+
+// Применить статистику и состояние игроков ПО СОХРАНЁННОЙ симуляции.
+// Движок повторно НЕ запускается — счёт/статы/состояние всегда согласованы.
 async function applyMatchAftermath(
-  admin: Admin, fixtureId: string, _seasonId: string, homeId: string, awayId: string,
-  sim: { seed: number; home_score: number; away_score: number }, friendly: boolean,
+  admin: Admin, fixtureId: string, homeId: string, awayId: string, sim: SimRow, friendly: boolean,
 ) {
-  const subs = await loadSubmissions(admin, fixtureId);
-  const homeSnap = subs.get(homeId), awaySnap = subs.get(awayId);
-  if (!homeSnap || !awaySnap) return;
-  const home = await buildTeamFromSubmission(admin, homeId, homeSnap);
-  const away = await buildTeamFromSubmission(admin, awayId, awaySnap);
-  const result = simulateMatch(home, away, sim.seed); // тот же seed → тот же результат/contributions
+  const contributions = sim.factors?.contributions ?? {};
+  const ids = Object.keys(contributions);
+  if (!ids.length) return;
 
-  // Статистика игроков (накопительно)
-  const ids = Object.keys(result.contributions);
-  if (ids.length) {
-    const { data: existing } = await admin.from('player_stats').select('*').in('player_id', ids);
-    const prevMap = new Map((existing ?? []).map((s) => [s.player_id, s]));
-    await admin.from('player_stats').upsert(ids.map((id) => {
-      const c = result.contributions[id]; const p = prevMap.get(id);
-      return {
-        player_id: id,
-        appearances: (p?.appearances ?? 0) + 1, minutes: (p?.minutes ?? 0) + c.minutes,
-        goals: (p?.goals ?? 0) + c.goals, assists: (p?.assists ?? 0) + c.assists,
-        yellow_cards: (p?.yellow_cards ?? 0) + c.yellow, red_cards: (p?.red_cards ?? 0) + c.red,
-        clean_sheets: (p?.clean_sheets ?? 0) + c.cleanSheet,
-        rating_sum: Number(p?.rating_sum ?? 0) + c.rating, rating_count: (p?.rating_count ?? 0) + 1,
-        updated_at: new Date().toISOString(),
-      };
-    }), { onConflict: 'player_id' });
-  }
+  // Накопительная статистика игроков
+  const { data: existing } = await admin.from('player_stats').select('*').in('player_id', ids);
+  const prevMap = new Map((existing ?? []).map((s) => [s.player_id, s]));
+  await admin.from('player_stats').upsert(ids.map((id) => {
+    const c = contributions[id]; const p = prevMap.get(id);
+    return {
+      player_id: id,
+      appearances: (p?.appearances ?? 0) + 1, minutes: (p?.minutes ?? 0) + c.minutes,
+      goals: (p?.goals ?? 0) + c.goals, assists: (p?.assists ?? 0) + c.assists,
+      yellow_cards: (p?.yellow_cards ?? 0) + c.yellow, red_cards: (p?.red_cards ?? 0) + c.red,
+      clean_sheets: (p?.clean_sheets ?? 0) + c.cleanSheet,
+      rating_sum: Number(p?.rating_sum ?? 0) + c.rating, rating_count: (p?.rating_count ?? 0) + 1,
+      updated_at: new Date().toISOString(),
+    };
+  }), { onConflict: 'player_id' });
 
-  try { await updatePlayerConditions(admin, home, away, result, sim.seed, friendly); }
+  try { await applyPlayerConditions(admin, fixtureId, homeId, awayId, sim, friendly); }
   catch (e) { console.error('player condition update skipped (run migration 0010?):', e); }
 }
 
-// Обновить состояние игроков после матча: fitness, morale, form, травмы.
-async function updatePlayerConditions(admin: Admin, home: EngineTeam, away: EngineTeam, result: MatchResult, seed: number, friendly: boolean) {
+// Обновить fitness/morale/form/травмы по сохранённым составам и вкладам.
+async function applyPlayerConditions(
+  admin: Admin, fixtureId: string, homeId: string, awayId: string, sim: SimRow, friendly: boolean,
+) {
+  const contributions = sim.factors?.contributions ?? {};
+  const subs = await loadSubmissions(admin, fixtureId);
+  const seed = sim.seed;
   const rnd = (() => { let a = (seed ^ 0x9e3779b9) >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })();
   const fitMul = friendly ? FRIENDLY_FITNESS_MULTIPLIER : 1;
   const injMul = friendly ? FRIENDLY_INJURY_MULTIPLIER : 1;
-  const injuredIds = new Set(result.events.filter((e) => e.type === 'injury').map((e) => e.playerId!));
-  const sides: { team: EngineTeam; gf: number; ga: number }[] = [
-    { team: home, gf: result.homeScore, ga: result.awayScore },
-    { team: away, gf: result.awayScore, ga: result.homeScore },
+
+  const { data: injEv } = await admin.from('match_events').select('player_id').eq('fixture_id', fixtureId).eq('type', 'injury');
+  const injuredIds = new Set((injEv ?? []).map((e) => e.player_id).filter(Boolean) as string[]);
+
+  const sides: { clubId: string; gf: number; ga: number }[] = [
+    { clubId: homeId, gf: sim.home_score, ga: sim.away_score },
+    { clubId: awayId, gf: sim.away_score, ga: sim.home_score },
   ];
 
-  for (const { team, gf, ga } of sides) {
+  for (const { clubId, gf, ga } of sides) {
+    const snap = subs.get(clubId);
+    if (!snap) continue;
+    const playerIds = [...snap.starters.map((s) => s.player_id), ...snap.bench];
     const win = gf > ga, draw = gf === ga;
     const moraleDelta = win ? MORALE_WIN : draw ? MORALE_DRAW : MORALE_LOSS;
-    const intensity = 0.8 + (team.tempo / 100) * 0.3 + (team.aggression / 100) * 0.2;
-    const all = [...team.starters, ...team.bench];
+    const tempo = snap.tactics?.tempo ?? 50, aggression = snap.tactics?.aggression ?? 50;
+    const intensity = 0.8 + (tempo / 100) * 0.3 + (aggression / 100) * 0.2;
+
     const { data: rowsDb } = await admin.from('players')
-      .select('id, fitness, morale, form, injury_matches_remaining').in('id', all.map((p) => p.id));
+      .select('id, physical, fitness, morale, form, injury_matches_remaining').in('id', playerIds);
     const dbById = new Map((rowsDb ?? []).map((r) => [r.id, r]));
 
-    for (const p of all) {
-      const db = dbById.get(p.id);
+    for (const id of playerIds) {
+      const db = dbById.get(id);
       let fitness = Number(db?.fitness ?? 100);
       let morale = Number(db?.morale ?? 75);
       let form = Number(db?.form ?? 6.5);
       let inj = Number(db?.injury_matches_remaining ?? 0);
-      const c = result.contributions[p.id];
+      const physical = Number(db?.physical ?? 50);
+      const c = contributions[id];
 
       inj = Math.max(0, inj - 1);
       fitness = Math.min(100, fitness + FITNESS_RECOVERY);
 
       if (c) {
         const minutesFactor = c.minutes / 90;
-        const physicalResistance = 1 - (p.physical - 50) / 200;
+        const physicalResistance = 1 - (physical - 50) / 200;
         const loss = Math.round(FITNESS_MATCH_LOSS_BASE * minutesFactor * intensity * physicalResistance * fitMul);
         fitness = Math.max(0, fitness - loss);
         let md = friendly ? Math.round(moraleDelta / 2) : moraleDelta;
@@ -257,12 +276,12 @@ async function updatePlayerConditions(admin: Admin, home: EngineTeam, away: Engi
         form = Math.max(1, Math.min(10, form * (1 - FORM_WEIGHT_NEW) + c.rating * FORM_WEIGHT_NEW));
       }
 
-      if (injuredIds.has(p.id) && injMul > 0) inj = rollInjuryDuration(rnd);
+      if (injuredIds.has(id) && injMul > 0) inj = rollInjuryDuration(rnd);
 
       await admin.from('players').update({
         fitness, morale, form: Math.round(form * 10) / 10,
         injury_matches_remaining: inj, is_injured: inj > 0,
-      }).eq('id', p.id);
+      }).eq('id', id);
     }
   }
 }
