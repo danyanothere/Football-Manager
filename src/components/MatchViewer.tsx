@@ -215,7 +215,7 @@ export default function MatchViewer({
   // Гол показываем со счётом с небольшой задержкой — сначала мяч визуально идёт
   // к воротам (реакция ниже), затем меняется счёт. Секунда игры → задержка.
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     const delay = Math.max(150, 700 / speed);
     for (const e of revealed) {

@@ -34,9 +34,13 @@ export async function saveTeam(formData: FormData): Promise<{ ok?: boolean; erro
   const { data: players } = await admin.from('players')
     .select('id, position, is_injured, club_id').eq('club_id', club.id);
   const byId = new Map((players ?? []).map((p) => [p.id, p]));
-  for (const pid of [...starterIds, ...bench]) {
+  const starterSet = new Set(starterIds);
+  for (const pid of starterIds) {
     if (!byId.has(pid)) return { error: 'Игрок не принадлежит клубу.' };
   }
+  // Скамейка: только реальные игроки клуба и НЕ из основы (иначе дубль по unique)
+  const benchClean = [...new Set(bench)].filter((id) => byId.has(id) && !starterSet.has(id));
+
   // Вратарь на слоте GK обязателен и должен быть настоящим GK
   const gkId = assignment['GK'];
   if (!gkId || byId.get(gkId)?.position !== 'GK') return { error: 'Поставьте настоящего вратаря на позицию GK.' };
@@ -47,11 +51,12 @@ export async function saveTeam(formData: FormData): Promise<{ ok?: boolean; erro
   // Пересобираем расстановку и тактику. (delete+insert; порядок важен.)
   const rows: { club_id: string; player_id: string; slot: string | null; is_starter: boolean; order_no: number }[] = [];
   for (const [slot, pid] of Object.entries(assignment)) rows.push({ club_id: club.id, player_id: pid, slot, is_starter: true, order_no: 0 });
-  bench.forEach((pid, i) => rows.push({ club_id: club.id, player_id: pid, slot: null, is_starter: false, order_no: i }));
+  benchClean.forEach((pid, i) => rows.push({ club_id: club.id, player_id: pid, slot: null, is_starter: false, order_no: i }));
 
-  await admin.from('lineup_slots').delete().eq('club_id', club.id);
+  const del = await admin.from('lineup_slots').delete().eq('club_id', club.id);
+  if (del.error) { console.error('saveTeam delete error', del.error); return { error: `Не удалось очистить состав: ${del.error.message}` }; }
   const { error: insErr } = await admin.from('lineup_slots').insert(rows);
-  if (insErr) return { error: 'Не удалось сохранить состав.' };
+  if (insErr) { console.error('saveTeam insert error', insErr, rows); return { error: `Не удалось сохранить состав: ${insErr.message}` }; }
 
   const base = { club_id: club.id, formation_id: formationId, style, defensive_line, tempo, aggression, updated_at: new Date().toISOString() };
   const { error: upErr } = await admin.from('tactics').upsert({ ...base, custom_positions }, { onConflict: 'club_id' });

@@ -72,11 +72,9 @@ export default function TeamSetup({
 
   // Обмен: игрок скамейки ↔ слот, либо два слота местами
   function benchIntoSlot(slot: string, pid: string) {
-    setAssignment((prev) => {
-      const out = { ...prev }; const old = out[slot]; out[slot] = pid;
-      setBench((b) => [...b.filter((x) => x !== pid), ...(old ? [old] : [])]);
-      return out;
-    });
+    const old = assignment[slot];
+    setAssignment({ ...assignment, [slot]: pid });                 // без вложенного setState
+    setBench([...bench.filter((x) => x !== pid), ...(old ? [old] : [])]);
   }
   function swapSlots(a: string, b: string) {
     setAssignment((prev) => ({ ...prev, [a]: prev[b], [b]: prev[a] }));
