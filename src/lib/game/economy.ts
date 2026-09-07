@@ -36,7 +36,8 @@ export function seasonPrize(position: number): number {
 // Типы финансовых операций
 export type TxType =
   | 'STARTING_BUDGET' | 'TRANSFER_BUY' | 'TRANSFER_SELL' | 'MATCH_REWARD'
-  | 'SEASON_REWARD' | 'SPONSOR' | 'TRAINING' | 'ADMIN_ADJUSTMENT';
+  | 'SEASON_REWARD' | 'SPONSOR' | 'TRAINING' | 'ADMIN_ADJUSTMENT'
+  | 'MATCH_INCOME' | 'WAGES';
 
 // =====================================================================
 //  ЦЕНА ИГРОКА — по OVR и возрасту. Доступный сегмент + дорогие звёзды.

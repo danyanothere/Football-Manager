@@ -26,11 +26,13 @@ const surname = (name: string) => name.trim().split(/\s+/).slice(-1)[0] ?? '';
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 export default function MatchViewer({
-  fixtureId, homeClubId, myClubId, home, away, stats,
+  fixtureId, homeClubId, myClubId, home, away, stats, warnings, roundResultsHref,
 }: {
   fixtureId: string; homeClubId: string; myClubId: string | null;
   home: Team; away: Team;
   stats?: { home: Record<string, number>; away: Record<string, number> } | null;
+  warnings?: string[];
+  roundResultsHref?: string;
 }) {
   const [phase, setPhase] = useState<Phase>('PRE');
   const [halfDur, setHalfDur] = useState(300);
@@ -267,6 +269,18 @@ export default function MatchViewer({
               <p className="text-center text-sm text-[var(--red)]">В стартовом составе каждой команды должен быть вратарь и 11 игроков.</p>
             ) : (
               <div className="flex flex-col items-center gap-4">
+                {warnings && warnings.length > 0 && (
+                  <div className="w-full max-w-md rounded-[var(--radius-md)] border border-[var(--amber)]/30 bg-[color-mix(in_srgb,var(--amber)_10%,transparent)] p-3">
+                    <div className="eyebrow mb-2" style={{ color: 'var(--amber)' }}>Требует внимания</div>
+                    <ul className="space-y-1">
+                      {warnings.map((w, i) => (
+                        <li key={i} className="flex items-start gap-2 text-sm text-[var(--text-secondary)]">
+                          <span className="mt-1 w-1.5 h-1.5 rounded-full shrink-0" style={{ background: 'var(--amber)' }} />{w}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <div>
                   <div className="eyebrow text-center mb-2">Длительность тайма</div>
                   <div className="flex gap-1 p-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] border border-[var(--border)]">
@@ -399,8 +413,17 @@ export default function MatchViewer({
 
       {phase === 'FULL' && (
         <div className="mt-6 flex gap-3">
-          <Link href="/dashboard/table" className="btn btn-secondary flex-1 justify-center">Таблица</Link>
-          <Link href="/dashboard/match" className="btn btn-primary flex-1 justify-center">Сыграть ещё <ChevronRight size={16} /></Link>
+          {roundResultsHref ? (
+            <>
+              <Link href="/dashboard/table" className="btn btn-secondary flex-1 justify-center">Таблица</Link>
+              <Link href={roundResultsHref} className="btn btn-primary flex-1 justify-center">Результаты тура <ChevronRight size={16} /></Link>
+            </>
+          ) : (
+            <>
+              <Link href="/dashboard/table" className="btn btn-secondary flex-1 justify-center">Таблица</Link>
+              <Link href="/dashboard/match" className="btn btn-primary flex-1 justify-center">Сыграть ещё <ChevronRight size={16} /></Link>
+            </>
+          )}
         </div>
       )}
     </div>

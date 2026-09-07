@@ -1,12 +1,51 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
-import { playFriendly, startSeason } from './actions';
+import { playFriendly, startSeason, playNextLeagueMatch } from './actions';
 import { PageHeader, ClubBadge } from '@/components/ui';
-import { overall, type Player } from '@/lib/game/types';
-import { Swords, CalendarDays, ChevronRight } from 'lucide-react';
+import { overall, type Player, type PositionType } from '@/lib/game/types';
+import { Swords, CalendarDays, ChevronRight, AlertTriangle, Trophy } from 'lucide-react';
 
 const Crest = ClubBadge;
+
+// Код слота -> натуральная группа позиции (для проверки «не на своём месте»)
+const SLOT_TO_POS: Record<string, PositionType> = {
+  GK: 'GK', LB: 'DEF', LCB: 'DEF', CB: 'DEF', RCB: 'DEF', RB: 'DEF', LWB: 'DEF', RWB: 'DEF',
+  CDM: 'MID', LCM: 'MID', CM: 'MID', RCM: 'MID', CAM: 'MID', LM: 'MID', RM: 'MID',
+  LW: 'FWD', RW: 'FWD', LST: 'FWD', ST: 'FWD', RST: 'FWD', CF: 'FWD',
+};
+
+type StarterRow = { slot: string | null; players: { first_name: string; last_name: string; position: PositionType; is_injured?: boolean; fitness?: number } };
+
+// Предупреждения «требует внимания» перед матчем (по текущему составу пользователя)
+async function preMatchWarnings(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  clubId: string,
+  oppStyle?: string | null,
+): Promise<string[]> {
+  const [{ data: lineup }, { data: tactics }] = await Promise.all([
+    supabase.from('lineup_slots').select('slot, players(first_name, last_name, position, is_injured, fitness)').eq('club_id', clubId).eq('is_starter', true),
+    supabase.from('tactics').select('defensive_line').eq('club_id', clubId).maybeSingle(),
+  ]);
+  const starters = (lineup ?? []) as unknown as StarterRow[];
+  const w: string[] = [];
+  if (starters.length < 11) w.push(`В основе только ${starters.length} из 11 игроков.`);
+  if (!starters.some((s) => s.players?.position === 'GK')) w.push('Нет вратаря в стартовом составе.');
+
+  const injured = starters.filter((s) => s.players?.is_injured).map((s) => s.players.last_name);
+  if (injured.length) w.push(`Травмированные в основе: ${injured.join(', ')}.`);
+
+  const tired = starters.filter((s) => (s.players?.fitness ?? 100) < 55).map((s) => `${s.players.last_name} (${Math.round(s.players.fitness ?? 0)}%)`);
+  if (tired.length) w.push(`Уставшие игроки: ${tired.join(', ')}.`);
+
+  const outOfPos = starters.filter((s) => s.slot && SLOT_TO_POS[s.slot] && s.players?.position !== SLOT_TO_POS[s.slot] && s.players?.position !== 'GK' && SLOT_TO_POS[s.slot] !== 'GK').map((s) => s.players.last_name);
+  if (outOfPos.length) w.push(`Не на своей позиции: ${outOfPos.slice(0, 4).join(', ')}${outOfPos.length > 4 ? '…' : ''}.`);
+
+  const line = tactics?.defensive_line ?? 50;
+  if (line > 70 && oppStyle === 'quick_attack') w.push('Высокая линия обороны против быстрых атак соперника — риск контратак.');
+
+  return w;
+}
 
 // Схема + средний OVR основы клуба
 async function teamMeta(supabase: Awaited<ReturnType<typeof createClient>>, clubId: string) {
@@ -34,12 +73,18 @@ export default async function MatchLobby() {
 
   const { data: upcoming } = await supabase
     .from('fixtures')
-    .select('id, scheduled_at, home:home_club_id(id, name, short_name, primary_color, secondary_color), away:away_club_id(id, name, short_name, primary_color, secondary_color)')
+    .select('id, scheduled_at, round, home:home_club_id(id, name, short_name, primary_color, secondary_color), away:away_club_id(id, name, short_name, primary_color, secondary_color)')
     .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
-    .eq('status', 'scheduled').order('scheduled_at', { ascending: true }).limit(1);
+    .eq('status', 'scheduled').order('round', { ascending: true }).order('scheduled_at', { ascending: true }).limit(1);
 
   const next = upcoming?.[0];
-  const nextOpp = next ? ((next.home as unknown as { id: string }).id === club.id ? next.away : next.home) as unknown as { id: string; name: string; short_name: string; primary_color: string; secondary_color: string } : null;
+  const isHome = next ? (next.home as unknown as { id: string }).id === club.id : false;
+  const nextOpp = next ? (isHome ? next.away : next.home) as unknown as { id: string; name: string; short_name: string; primary_color: string; secondary_color: string } : null;
+
+  const { data: oppTactics } = nextOpp
+    ? await supabase.from('tactics').select('style').eq('club_id', nextOpp.id).maybeSingle()
+    : { data: null };
+  const warnings = next ? await preMatchWarnings(supabase, club.id, oppTactics?.style) : [];
 
   const homeMeta = await teamMeta(supabase, club.id);
   const oppMeta = nextOpp ? await teamMeta(supabase, nextOpp.id) : null;
@@ -55,7 +100,7 @@ export default async function MatchLobby() {
         style={{ background: 'linear-gradient(160deg, var(--surface-2), var(--surface))' }}>
         <div className="px-6 py-3 border-b border-[var(--border)] flex items-center gap-2">
           <Swords size={15} className="text-[var(--accent)]" />
-          <span className="eyebrow">{next ? 'Следующий матч' : 'Товарищеский матч'}</span>
+          <span className="eyebrow">{next ? `Тур ${next.round} · ${isHome ? 'дома' : 'в гостях'}` : 'Товарищеский матч'}</span>
         </div>
         <div className="px-8 py-9 grid grid-cols-[1fr_auto_1fr] items-center gap-6">
           <div className="flex flex-col items-center gap-3 text-center">
@@ -85,9 +130,25 @@ export default async function MatchLobby() {
             )}
           </div>
         </div>
+        {warnings.length > 0 && (
+          <div className="mx-8 mb-6 rounded-[var(--radius)] border border-[color:color-mix(in_srgb,#f59e0b_45%,var(--border))] px-4 py-3"
+            style={{ background: 'color-mix(in srgb, #f59e0b 8%, transparent)' }}>
+            <div className="flex items-center gap-2 mb-1.5">
+              <AlertTriangle size={14} className="text-[#f59e0b]" />
+              <span className="eyebrow text-[#f59e0b]">Требует внимания</span>
+            </div>
+            <ul className="text-sm text-[var(--text-secondary)] space-y-1">
+              {warnings.map((wr, i) => <li key={i} className="flex gap-2"><span className="text-[#f59e0b]">•</span>{wr}</li>)}
+            </ul>
+          </div>
+        )}
         <div className="px-8 pb-8 flex flex-wrap gap-3 justify-center">
-          <form action={playFriendly}><button className="btn btn-primary">Провести матч</button></form>
-          <form action={startSeason}><button className="btn btn-secondary"><CalendarDays size={16} /> Запустить сезон</button></form>
+          {next ? (
+            <form action={playNextLeagueMatch}><button className="btn btn-primary"><Trophy size={16} /> Сыграть матч тура</button></form>
+          ) : (
+            <form action={startSeason}><button className="btn btn-primary"><CalendarDays size={16} /> Начать сезон</button></form>
+          )}
+          <form action={playFriendly}><button className="btn btn-secondary">Товарищеский</button></form>
         </div>
       </div>
 

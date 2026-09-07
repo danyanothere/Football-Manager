@@ -8,10 +8,11 @@ import { applyTransaction } from './finance';
 import { MATCH_WIN_REWARD, MATCH_DRAW_REWARD, MATCH_LOSS_REWARD } from './economy';
 import {
   effectiveMultiplier, rollInjuryDuration,
-  FITNESS_MATCH_LOSS_BASE, FITNESS_RECOVERY, FRIENDLY_REWARD,
+  FITNESS_MATCH_LOSS_BASE, FITNESS_RECOVERY, LEAGUE_HOME_INCOME, LEAGUE_WAGE_PER_ROUND,
   MORALE_WIN, MORALE_DRAW, MORALE_LOSS, MORALE_GOAL_BONUS, MORALE_RED_PENALTY, FORM_WEIGHT_NEW,
 } from './config';
 import { simulateMatch, type EngineTeam, type EnginePlayer, type SubRule, type MatchResult } from './engine';
+import { applyResult, type StandRow } from './standings';
 import type { PositionType, TacticStyle } from './types';
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -114,35 +115,30 @@ export async function persistResult(
   // Таблица
   const { data: rows } = await admin.from('season_clubs')
     .select('*').eq('season_id', seasonId).in('club_id', [homeId, awayId]);
-  const cur = new Map((rows ?? []).map((r) => [r.club_id, r]));
-  const row = (clubId: string, gf: number, ga: number) => {
-    const p = cur.get(clubId);
-    const win = gf > ga, draw = gf === ga;
-    return {
-      season_id: seasonId, club_id: clubId,
-      played: (p?.played ?? 0) + 1,
-      won: (p?.won ?? 0) + (win ? 1 : 0),
-      drawn: (p?.drawn ?? 0) + (draw ? 1 : 0),
-      lost: (p?.lost ?? 0) + (!win && !draw ? 1 : 0),
-      gf: (p?.gf ?? 0) + gf, ga: (p?.ga ?? 0) + ga,
-      points: (p?.points ?? 0) + (win ? 3 : draw ? 1 : 0),
-    };
-  };
+  const cur = new Map((rows ?? []).map((r) => [r.club_id, r as StandRow]));
+  const row = (clubId: string, gf: number, ga: number) => ({
+    season_id: seasonId, ...applyResult(cur.get(clubId), clubId, gf, ga),
+  });
   await admin.from('season_clubs').upsert(
     [row(homeId, result.homeScore, result.awayScore), row(awayId, result.awayScore, result.homeScore)],
     { onConflict: 'season_id,club_id' }
   );
 
-  // Денежные награды — только клубам игроков и только за официальные матчи
+  // Финансы — только клубам игроков; товарищеские без денег
   const { data: cl } = await admin.from('clubs').select('id, owner_id').in('id', [homeId, awayId]);
   for (const c of cl ?? []) {
     if (!c.owner_id) continue;
     const gf = c.id === homeId ? result.homeScore : result.awayScore;
     const ga = c.id === homeId ? result.awayScore : result.homeScore;
-    const reward = friendly ? FRIENDLY_REWARD : (gf > ga ? MATCH_WIN_REWARD : gf === ga ? MATCH_DRAW_REWARD : MATCH_LOSS_REWARD);
-    if (reward <= 0) continue; // товарищеские не приносят денег
+    if (friendly) continue; // товарищеские не приносят денег
+    // Премия за результат
+    const reward = gf > ga ? MATCH_WIN_REWARD : gf === ga ? MATCH_DRAW_REWARD : MATCH_LOSS_REWARD;
     const label = gf > ga ? 'Победа в матче' : gf === ga ? 'Ничья в матче' : 'Поражение в матче';
     await applyTransaction(admin, c.id, reward, 'MATCH_REWARD', label);
+    // Доход с домашнего матча
+    if (c.id === homeId) await applyTransaction(admin, c.id, LEAGUE_HOME_INCOME, 'MATCH_INCOME', 'Доход с домашнего матча');
+    // Зарплатный фонд за тур
+    await applyTransaction(admin, c.id, -LEAGUE_WAGE_PER_ROUND, 'WAGES', 'Зарплаты за тур');
   }
 }
 
@@ -166,6 +162,37 @@ export async function simulateFixture(admin: Admin, fixture: {
   try { await updatePlayerConditions(admin, home, away, result, seed); }
   catch (e) { console.error('player condition update skipped (run migration 0010?):', e); }
   return result;
+}
+
+// Сыграть текущий тур: матч пользователя + все остальные матчи этого тура (AI).
+// Возвращает id матча пользователя и номер тура, либо null (туров больше нет).
+export async function playRound(admin: Admin, clubId: string): Promise<{ userFixtureId: string; round: number } | null> {
+  const { data: season } = await admin.from('seasons').select('id').eq('is_current', true).maybeSingle();
+  if (!season) return null;
+
+  // Ближайший несыгранный матч клуба
+  const { data: mine } = await admin.from('fixtures')
+    .select('id, season_id, home_club_id, away_club_id, seed, round')
+    .eq('season_id', season.id).eq('status', 'scheduled')
+    .or(`home_club_id.eq.${clubId},away_club_id.eq.${clubId}`)
+    .order('round', { ascending: true }).order('scheduled_at', { ascending: true }).limit(1);
+  const userFx = mine?.[0];
+  if (!userFx) return null;
+  const round = userFx.round;
+
+  // Сначала матч пользователя (официальный — с наградами/зарплатами)
+  await simulateFixture(admin, userFx, false);
+
+  // Затем остальные матчи этого тура (AI)
+  const { data: others } = await admin.from('fixtures')
+    .select('id, season_id, home_club_id, away_club_id, seed, round')
+    .eq('season_id', season.id).eq('status', 'scheduled').eq('round', round);
+  for (const fx of others ?? []) {
+    if (fx.id === userFx.id) continue;
+    await simulateFixture(admin, fx, false);
+  }
+
+  return { userFixtureId: userFx.id, round };
 }
 
 // Обновить состояние игроков после матча: fitness, morale, form, травмы.

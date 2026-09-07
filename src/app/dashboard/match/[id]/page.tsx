@@ -18,8 +18,9 @@ async function meta(supabase: Awaited<ReturnType<typeof createClient>>, clubId: 
   return { formation: tactics?.formation_id ?? null, ovr };
 }
 
-export default async function MatchPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function MatchPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ round?: string }> }) {
   const { id } = await params;
+  const { round } = await searchParams;
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect('/login');
@@ -53,6 +54,7 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
           home={{ name: home.name, short: home.short_name, color: home.primary_color, textColor: home.secondary_color, formation: hMeta.formation, ovr: hMeta.ovr, players: lineups.home.players }}
           away={{ name: away.name, short: away.short_name, color: away.primary_color, textColor: away.secondary_color, formation: aMeta.formation, ovr: aMeta.ovr, players: lineups.away.players }}
           stats={snapshot?.stats as unknown as { home: Record<string, number>; away: Record<string, number> } ?? null}
+          roundResultsHref={round ? '/dashboard/round' : undefined}
         />
       ) : (
         <p className="text-sm text-[var(--text-muted)] py-10 text-center">Нет данных матча для просмотра.</p>

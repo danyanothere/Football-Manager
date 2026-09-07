@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
-import { simulateFixture } from '@/lib/game/runMatch';
+import { simulateFixture, playRound } from '@/lib/game/runMatch';
 import { ensureSeason, createBotClub, generateSchedule } from '@/lib/game/league';
 import { applyTransaction } from '@/lib/game/finance';
 import { SEASON_SPONSOR_REWARD } from '@/lib/game/economy';
@@ -33,6 +33,29 @@ export async function playFriendly() {
   await simulateFixture(admin, fixture!, true); // товарищеский — без денежной награды
 
   redirect(`/dashboard/match/${fixture!.id}`);
+}
+
+// Сыграть матч тура: матч пользователя + AI-матчи этого тура; затем — результаты тура
+export async function playNextLeagueMatch() {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) redirect('/login');
+  const { data: myClub } = await supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle();
+  if (!myClub) redirect('/dashboard');
+
+  const admin = createAdminClient();
+  let res = await playRound(admin, myClub.id);
+  if (!res) {
+    // Нет запланированных туров — создаём сезон (со спонсором) и расписание
+    const season = await ensureSeason(admin);
+    if (season.created) await applyTransaction(admin, myClub.id, SEASON_SPONSOR_REWARD, 'SPONSOR', `Спонсор (сезон ${season.number})`);
+    await generateSchedule(admin, { minBots: 5, intervalMinutes: 10 });
+    res = await playRound(admin, myClub.id);
+  }
+  if (!res) redirect('/dashboard/match');
+
+  revalidatePath('/dashboard');
+  redirect(`/dashboard/match/${res.userFixtureId}?round=1`);
 }
 
 // Запустить сезон: сгенерировать расписание (матчи запустит планировщик)
