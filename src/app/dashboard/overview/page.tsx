@@ -78,7 +78,7 @@ export default async function OverviewPage() {
   return (
     <div className="app-content">
       <PageHeader title={club.name} subtitle={season ? `Сезон ${season.number}` : 'Межсезонье'}
-        right={<ClubBadge short={club.short_name} primary={club.primary_color} secondary={club.secondary_color} size={44} />} />
+        right={<ClubBadge short={club.short_name} primary={club.primary_color} secondary={club.secondary_color} size={44} shape={(club.badge_shape ?? "shield")} style={(club.badge_style ?? "split")} />} />
 
       <div className="grid lg:grid-cols-[1.5fr_1fr] gap-6 items-start">
         {/* Следующий матч */}
@@ -90,7 +90,7 @@ export default async function OverviewPage() {
           </div>
           <div className="px-6 py-8 grid grid-cols-[1fr_auto_1fr] items-center gap-4">
             <div className="flex flex-col items-center gap-2 text-center">
-              <ClubBadge short={club.short_name} primary={club.primary_color} secondary={club.secondary_color} size={56} />
+              <ClubBadge short={club.short_name} primary={club.primary_color} secondary={club.secondary_color} size={56} shape={(club.badge_shape ?? "shield")} style={(club.badge_style ?? "split")} />
               <div className="font-semibold text-sm">{club.name}</div>
               <div className="text-xs text-[var(--text-muted)] tabular">{metaLine(homeMeta) || '—'}</div>
             </div>

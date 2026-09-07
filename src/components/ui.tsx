@@ -93,23 +93,60 @@ export function Avatar({ name, position, size = 34 }: { name: string; position?:
   );
 }
 
-/* ---------- Эмблема клуба (щит) ---------- */
+/* ---------- Эмблема клуба (генерируемая: форма + стиль + инициалы) ---------- */
+export type BadgeShape = 'shield' | 'rounded' | 'circle' | 'crest' | 'hex' | 'minimal';
+export type BadgeStyle = 'split' | 'diagonal' | 'band' | 'solid';
+
+const SHAPE_PATH: Record<Exclude<BadgeShape, 'circle'>, string> = {
+  shield: 'M50 4 L94 18 L94 52 C94 78 74 92 50 96 C26 92 6 78 6 52 L6 18 Z',
+  rounded: 'M50 4 L90 15 Q94 16 94 30 L94 50 C94 78 74 94 50 96 C26 94 6 78 6 50 L6 30 Q6 16 10 15 Z',
+  crest: 'M10 8 L90 8 L90 50 C90 76 72 90 50 96 C28 90 10 76 10 50 Z',
+  hex: 'M50 4 L90 27 L90 73 L50 96 L10 73 L10 27 Z',
+  minimal: 'M24 8 L76 8 Q92 8 92 24 L92 76 Q92 92 76 92 L24 92 Q8 92 8 76 L8 24 Q8 8 24 8 Z',
+};
+
+function luminance(hex: string): number {
+  const h = hex.replace('#', ''); if (h.length < 6) return 0.5;
+  const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+}
+function hashId(...s: string[]): string {
+  let h = 0; const str = s.join('|');
+  for (let i = 0; i < str.length; i++) { h = (h * 31 + str.charCodeAt(i)) | 0; }
+  return 'cb' + Math.abs(h).toString(36);
+}
+
 export function ClubBadge({
-  short, primary, secondary, size = 40,
-}: { short: string; primary: string; secondary: string; size?: number }) {
+  short, primary, secondary, size = 40, shape = 'shield', style = 'split',
+}: { short: string; primary: string; secondary: string; size?: number; shape?: BadgeShape; style?: BadgeStyle }) {
+  const id = hashId(shape, style, primary, secondary, short);
+  const ink = luminance(primary) > 0.6 ? '#0b1712' : '#ffffff';
+  const isCircle = shape === 'circle';
+
+  const layout = (() => {
+    if (style === 'diagonal') return <polygon points="100,0 100,100 0,100" fill={secondary} opacity="0.9" />;
+    if (style === 'band') return <rect x="0" y="38" width="100" height="24" fill={secondary} opacity="0.9" />;
+    if (style === 'split') return <rect x="50" y="0" width="50" height="100" fill={secondary} opacity="0.9" />;
+    return null; // solid
+  })();
+
   return (
-    <span className="relative inline-grid place-items-center shrink-0 overflow-hidden"
-      style={{
-        width: size, height: size,
-        borderRadius: size * 0.28,
-        background: `linear-gradient(150deg, ${primary}, color-mix(in srgb, ${primary} 72%, #000))`,
-        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${secondary} 45%, transparent), 0 2px 6px rgba(0,0,0,.35)`,
-      }}>
-      {/* лёгкая диагональная полоса — «геральдика» */}
-      <span className="absolute inset-0 opacity-25"
-        style={{ background: `linear-gradient(120deg, transparent 46%, ${secondary} 46%, ${secondary} 56%, transparent 56%)` }} />
-      <span className="relative font-extrabold tabular" style={{ color: secondary, fontSize: size * 0.34, letterSpacing: '-0.02em' }}>{short}</span>
-    </span>
+    <svg width={size} height={size} viewBox="0 0 100 100" className="shrink-0 block" style={{ filter: 'drop-shadow(0 2px 4px rgba(0,0,0,.4))' }}>
+      <defs>
+        <clipPath id={id}>
+          {isCircle ? <circle cx="50" cy="52" r="46" /> : <path d={SHAPE_PATH[shape]} />}
+        </clipPath>
+      </defs>
+      <g clipPath={`url(#${id})`}>
+        <rect x="0" y="0" width="100" height="100" fill={primary} />
+        {layout}
+      </g>
+      {isCircle
+        ? <circle cx="50" cy="52" r="46" fill="none" stroke={ink} strokeOpacity="0.35" strokeWidth="2" />
+        : <path d={SHAPE_PATH[shape]} fill="none" stroke={ink} strokeOpacity="0.3" strokeWidth="2" />}
+      <text x="50" y={isCircle ? 63 : 60} textAnchor="middle" fontFamily="var(--font-body), sans-serif"
+        fontSize="34" fontWeight="800" fill={ink} style={{ letterSpacing: '-0.03em' }}>{short}</text>
+    </svg>
   );
 }
 

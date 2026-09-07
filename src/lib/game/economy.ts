@@ -5,6 +5,18 @@
 
 export const STARTING_BUDGET = 5_000_000;
 
+// Стартовый состав: 20 игроков, скромный уровень (без элиты за сотни млн)
+export const STARTER_SQUAD_SIZE = 20;
+export const STARTER_PLAN: { pos: 'GK' | 'DEF' | 'MID' | 'FWD'; quality: number; filler: number }[] = [
+  { pos: 'GK', quality: 1, filler: 1 }, // 2
+  { pos: 'DEF', quality: 2, filler: 5 }, // 7
+  { pos: 'MID', quality: 2, filler: 4 }, // 6
+  { pos: 'FWD', quality: 2, filler: 3 }, // 5
+];
+// Диапазоны стоимости для стартовых игроков (в пределах экономики)
+export const STARTER_QUALITY_RANGE: [number, number] = [1_200_000, 4_500_000]; // ~OVR 65-70
+export const STARTER_FILLER_RANGE: [number, number] = [250_000, 1_200_000];    // ~OVR 55-64
+
 // Награды за матч
 export const MATCH_WIN_REWARD = 250_000;
 export const MATCH_DRAW_REWARD = 120_000;

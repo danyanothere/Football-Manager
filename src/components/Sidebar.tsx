@@ -6,9 +6,9 @@ import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { LayoutDashboard, Users, ClipboardList, Target, Repeat, Coins, Dumbbell, Goal, Trophy, Wallet, ShieldCheck, LogOut, Menu, X } from 'lucide-react';
 import { signOut } from '@/app/login/actions';
-import { ClubBadge } from './ui';
+import { ClubBadge, type BadgeShape, type BadgeStyle } from './ui';
 
-type Club = { name: string; short_name: string; primary_color: string; secondary_color: string; budget: number };
+type Club = { name: string; short_name: string; primary_color: string; secondary_color: string; budget: number; badge_shape?: string; badge_style?: string };
 
 const NAV = [
   { href: '/dashboard/overview', label: 'Обзор', Icon: LayoutDashboard },
@@ -44,7 +44,8 @@ export default function Sidebar({ club, isAdmin }: { club: Club | null; isAdmin?
 
   const clubCard = club && (
     <div className="mx-3 mb-3 rounded-[var(--radius-md)] bg-[var(--surface-2)] border border-[var(--border)] p-3 flex items-center gap-3">
-      <ClubBadge short={club.short_name} primary={club.primary_color} secondary={club.secondary_color} size={40} />
+      <ClubBadge short={club.short_name} primary={club.primary_color} secondary={club.secondary_color} size={40}
+        shape={(club.badge_shape ?? 'shield') as BadgeShape} style={(club.badge_style ?? 'split') as BadgeStyle} />
       <div className="min-w-0">
         <div className="font-semibold text-sm leading-tight truncate">{club.name}</div>
         <Link href="/dashboard/finance" className="text-xs text-[var(--accent)] tabular mt-0.5 hover:underline inline-block">{money(club.budget)}</Link>

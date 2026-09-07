@@ -1,9 +1,8 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
-import { createClub } from './actions';
 import { overall, type Player } from '@/lib/game/types';
 import SquadTable from '@/components/SquadTable';
-import ColorKitPicker from '@/components/ColorKitPicker';
+import ClubIdentityBuilder from '@/components/ClubIdentityBuilder';
 import { PageHeader, StatStrip, MoneyValue, formatMoney } from '@/components/ui';
 import type { PlayerStats } from '@/components/PlayerProfileModal';
 
@@ -23,32 +22,20 @@ export default async function Dashboard({
     .eq('owner_id', user.id)
     .maybeSingle();
 
-  // --- Нет клуба: форма создания ---
+  // --- Нет клуба: конструктор идентичности ---
   if (!club) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4">
-        <div className="w-full max-w-md">
-          <h1 className="font-display text-3xl font-semibold mb-1">Создай свой клуб</h1>
-          <p className="text-sm text-[var(--muted)] mb-6">Сгенерируем стартовый состав из 18 игроков.</p>
+      <div className="min-h-screen grid place-items-center px-4 py-10">
+        <div className="w-full max-w-3xl">
+          <div className="mb-7">
+            <div className="eyebrow mb-2">Новый клуб</div>
+            <h1 className="font-display text-3xl font-semibold mb-1">Создай свой футбольный клуб</h1>
+            <p className="text-sm text-[var(--text-secondary)]">Придумай название, цвета и эмблему — и получи скромный стартовый состав из 20 игроков.</p>
+          </div>
           {error && (
-            <div className="mb-4 rounded-xl bg-red-500/15 border border-red-500/30 px-4 py-3 text-sm text-red-200">
-              Ошибка: {error}
-            </div>
+            <div className="mb-4 rounded-xl bg-red-500/15 border border-red-500/30 px-4 py-3 text-sm text-red-200">Ошибка: {error}</div>
           )}
-          <form action={createClub} className="space-y-4 bg-[var(--bg-card)] border border-[var(--line)] rounded-2xl p-5">
-            <div>
-              <label className="block text-[11px] uppercase tracking-wider text-[var(--muted)] mb-1.5">Название клуба</label>
-              <input name="name" required className="w-full rounded-xl bg-[var(--bg)] border border-[var(--line)] px-4 py-2.5 text-sm outline-none focus:border-[var(--accent)]" placeholder="Реал Двор" />
-            </div>
-            <div>
-              <label className="block text-[11px] uppercase tracking-wider text-[var(--muted)] mb-1.5">Аббревиатура (до 4 букв)</label>
-              <input name="short_name" required maxLength={4} className="w-full rounded-xl bg-[var(--bg)] border border-[var(--line)] px-4 py-2.5 text-sm outline-none focus:border-[var(--accent)] uppercase" placeholder="RD" />
-            </div>
-            <ColorKitPicker />
-            <button className="w-full rounded-xl bg-[var(--accent)] hover:brightness-110 text-[#06100b] font-semibold py-3 text-sm shadow-lg shadow-emerald-500/20">
-              Основать клуб ⚽
-            </button>
-          </form>
+          <ClubIdentityBuilder />
         </div>
       </div>
     );

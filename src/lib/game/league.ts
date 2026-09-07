@@ -2,7 +2,7 @@
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { applyTransaction } from './finance';
-import { seasonPrize } from './economy';
+import { seasonPrize, STARTER_PLAN, STARTER_QUALITY_RANGE, STARTER_FILLER_RANGE } from './economy';
 import type { PositionType } from './types';
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -14,39 +14,42 @@ const SLOT_POS: Record<string, PositionType> = {
   RM: 'MID', RCM: 'MID', LCM: 'MID', LM: 'MID', RST: 'FWD', LST: 'FWD',
 };
 
-// Набрать состав клуба из НАСТОЯЩИХ свободных агентов (из датасета).
-// Забирает по позициям 2 GK / 7 DEF / 7 MID / 4 FWD и строит расстановку.
+// Набрать СКРОМНЫЙ стартовый состав (20 игроков) из реальных свободных агентов:
+// несколько «качественных» + филлеры, чтобы состав стоил ~€30M, а не €600M.
 export async function claimRealSquad(admin: Admin, clubId: string) {
-  const plan: { pos: PositionType; count: number }[] = [
-    { pos: 'GK', count: 2 }, { pos: 'DEF', count: 7 }, { pos: 'MID', count: 7 }, { pos: 'FWD', count: 4 },
-  ];
   const chosen: { id: string; position: PositionType }[] = [];
-  for (const line of plan) {
-    // Берём случайных свободных агентов нужной позиции (разброс по рейтингу)
+  const used = new Set<string>();
+
+  async function pickBand(pos: PositionType, min: number, max: number, n: number) {
+    if (n <= 0) return;
     const { data } = await admin
       .from('players').select('id, position')
-      .is('club_id', null).eq('position', line.pos)
-      .order('market_value', { ascending: false })
-      .limit(120);
-    const pool = (data ?? []);
-    // перемешиваем и берём count
+      .is('club_id', null).eq('position', pos)
+      .gte('market_value', min).lte('market_value', max)
+      .order('market_value', { ascending: false }).limit(100);
+    const pool = (data ?? []).filter((p) => !used.has(p.id));
     for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-    chosen.push(...pool.slice(0, line.count).map((p) => ({ id: p.id, position: p.position as PositionType })));
+    for (const p of pool.slice(0, n)) { used.add(p.id); chosen.push({ id: p.id, position: p.position as PositionType }); }
+  }
+
+  for (const line of STARTER_PLAN) {
+    await pickBand(line.pos, STARTER_QUALITY_RANGE[0], STARTER_QUALITY_RANGE[1], line.quality);
+    await pickBand(line.pos, STARTER_FILLER_RANGE[0], STARTER_FILLER_RANGE[1], line.filler);
   }
   if (chosen.length) {
     await admin.from('players').update({ club_id: clubId }).in('id', chosen.map((c) => c.id));
   }
 
   // Расстановка: основа по слотам, остальные на скамейку
-  const used = new Set<string>();
+  const usedL = new Set<string>();
   const lineup: { club_id: string; player_id: string; slot: string | null; is_starter: boolean; order_no: number }[] = [];
   for (const slot of STARTER_SLOTS) {
     const need = SLOT_POS[slot];
-    const p = chosen.find((c) => c.position === need && !used.has(c.id));
-    if (p) { used.add(p.id); lineup.push({ club_id: clubId, player_id: p.id, slot, is_starter: true, order_no: 0 }); }
+    const p = chosen.find((c) => c.position === need && !usedL.has(c.id));
+    if (p) { usedL.add(p.id); lineup.push({ club_id: clubId, player_id: p.id, slot, is_starter: true, order_no: 0 }); }
   }
   let bench = 0;
-  for (const c of chosen) if (!used.has(c.id)) lineup.push({ club_id: clubId, player_id: c.id, slot: null, is_starter: false, order_no: bench++ });
+  for (const c of chosen) if (!usedL.has(c.id)) lineup.push({ club_id: clubId, player_id: c.id, slot: null, is_starter: false, order_no: bench++ });
   if (lineup.length) await admin.from('lineup_slots').insert(lineup);
 }
 

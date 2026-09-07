@@ -10,7 +10,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   const { data: club } = await supabase
     .from('clubs')
-    .select('name, short_name, primary_color, secondary_color, budget')
+    .select('*')
     .eq('owner_id', user.id)
     .maybeSingle();
 
