@@ -75,6 +75,8 @@ export default function MatchViewer({
   const [playing, setPlaying] = useState(false);
   const [minute, setMinute] = useState(0);
   const [revealed, setRevealed] = useState<REvent[]>([]);
+  const [shownGoals, setShownGoals] = useState<Set<string>>(new Set());
+  const scheduledGoals = useRef<Set<string>>(new Set());
   const [, setFrame] = useState(0);
 
   const sim = useRef<Sim | null>(null);
@@ -99,9 +101,9 @@ export default function MatchViewer({
   const hasGK = (t: Team) => t.players.some((p) => p.position === 'GK');
   const valid = home.players.length >= 11 && away.players.length >= 11 && hasGK(home) && hasGK(away);
 
-  // счёт из открытых голов
-  const hs = revealed.filter((e) => e.type === 'goal' && e.clubId === homeClubId).length;
-  const as = revealed.filter((e) => e.type === 'goal' && e.clubId && e.clubId !== homeClubId).length;
+  // счёт — только по УЖЕ показанным визуально голам (мяч дошёл до ворот)
+  const hs = revealed.filter((e) => e.type === 'goal' && e.clubId === homeClubId && shownGoals.has(e.id)).length;
+  const as = revealed.filter((e) => e.type === 'goal' && e.clubId && e.clubId !== homeClubId && shownGoals.has(e.id)).length;
 
   const homeAttacksRight = (ph: Phase) => ph === 'SECOND' || ph === 'FULL' ? false : true;
 
@@ -124,6 +126,7 @@ export default function MatchViewer({
     sim.current = { home: buildTeam(home), away: buildTeam(away), ball: { x: .5, y: .5, tx: .5, ty: .5, mode: 'carry' }, poss: 'home', carrier: 10, actionAt: 0 };
     placeSides('FIRST');
     simMinute.current = 0; fetchedMin.current = -1; setRevealed([]); setMinute(0);
+    setShownGoals(new Set()); scheduledGoals.current = new Set();
     setPhase('FIRST'); setPlaying(true);
   }
   function resumeSecond() { placeSides('SECOND'); setPhase('SECOND'); setPlaying(true); }
@@ -206,6 +209,26 @@ export default function MatchViewer({
       s.ball = { x: atkRight ? 0.98 : 0.02, y: Math.random() < 0.5 ? 0.06 : 0.94, tx: atkRight ? 0.86 : 0.14, ty: 0.5, mode: 'travel' };
     }
   }, [revealed, homeClubId, phase]);
+
+  // Гол показываем со счётом с небольшой задержкой — сначала мяч визуально идёт
+  // к воротам (реакция ниже), затем меняется счёт. Секунда игры → задержка.
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => {
+    const delay = Math.max(150, 700 / speed);
+    for (const e of revealed) {
+      if (e.type === 'goal' && !scheduledGoals.current.has(e.id)) {
+        scheduledGoals.current.add(e.id);
+        setTimeout(() => { if (mounted.current) setShownGoals((s) => { const n = new Set(s); n.add(e.id); return n; }); }, delay);
+      }
+    }
+  }, [revealed, speed]);
+  // На финале/перерыве счёт должен быть точным сразу
+  useEffect(() => {
+    if (phase === 'FULL' || phase === 'HALF') {
+      setShownGoals(new Set(revealed.filter((e) => e.type === 'goal').map((e) => e.id)));
+    }
+  }, [phase, revealed]);
 
   // ---- один шаг симуляции (движение) ----
   function stepSim() {

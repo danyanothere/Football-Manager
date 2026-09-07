@@ -15,7 +15,7 @@ import {
 } from './config';
 import { simulateMatch, type EngineTeam, type EnginePlayer, type SubRule, type MatchResult } from './engine';
 import { applyResult, type StandRow } from './standings';
-import { SLOT_TO_POS } from './positions';
+import { SLOT_TO_POS, slotCompatibility } from './positions';
 import { LC } from './lifecycle';
 import type { PositionType, TacticStyle } from './types';
 
@@ -33,7 +33,7 @@ type Snapshot = {
 };
 
 type PlayerRow = {
-  id: string; first_name: string; last_name: string; position: PositionType;
+  id: string; first_name: string; last_name: string; position: PositionType; primary_position?: string;
   pace: number; shooting: number; passing: number; dribbling: number;
   defending: number; physical: number; goalkeeping: number;
   fitness?: number; morale?: number; form?: number;
@@ -52,8 +52,10 @@ async function buildTeamFromSubmission(admin: Admin, clubId: string, snap: Snaps
     const p = byId.get(id);
     if (!p) return null;
     const fitness = p.fitness ?? 100, morale = p.morale ?? 75, form = p.form ?? 6.5;
-    const slotPos = isStarter && slot ? (SLOT_TO_POS[slot] ?? p.position) : p.position;
-    const eff = effectiveMultiplier({ fitness, morale, form, natural: p.position, slotPos });
+    // Штраф за позицию — по ДЕТАЛЬНОЙ совместимости (slot ↔ primary_position),
+    // если она известна; иначе нейтрально. Широкий positionModifier глушим (slotPos=natural).
+    const compatFactor = isStarter && slot && p.primary_position ? slotCompatibility(slot, p.primary_position).factor : 1;
+    const eff = effectiveMultiplier({ fitness, morale, form, natural: p.position, slotPos: p.position }) * compatFactor;
     return {
       id: p.id, name: `${p.first_name} ${p.last_name}`, position: p.position,
       slot: (slot as EnginePlayer['slot']) ?? null,

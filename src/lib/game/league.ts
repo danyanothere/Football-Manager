@@ -2,7 +2,7 @@
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { applyTransaction } from './finance';
-import { seasonPrize, STARTER_PLAN, STARTER_QUALITY_RANGE, STARTER_FILLER_RANGE } from './economy';
+import { seasonPrize, STARTER_QUALITY_RANGE, STARTER_FILLER_RANGE } from './economy';
 import type { PositionType } from './types';
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -16,26 +16,53 @@ const SLOT_POS: Record<string, PositionType> = {
 
 // Набрать СКРОМНЫЙ стартовый состав (20 игроков) из реальных свободных агентов:
 // несколько «качественных» + филлеры, чтобы состав стоил ~€30M, а не €600M.
+// Сбалансированный ростер по ДЕТАЛЬНЫМ позициям (есть и LB, и RB, и нападающие).
+const DETAILED_PLAN: { pos: string; group: PositionType; n: number }[] = [
+  { pos: 'GK', group: 'GK', n: 2 },
+  { pos: 'CB', group: 'DEF', n: 3 }, { pos: 'LB', group: 'DEF', n: 1 }, { pos: 'RB', group: 'DEF', n: 1 },
+  { pos: 'CDM', group: 'MID', n: 1 }, { pos: 'CM', group: 'MID', n: 3 }, { pos: 'CAM', group: 'MID', n: 1 },
+  { pos: 'LW', group: 'FWD', n: 1 }, { pos: 'RW', group: 'FWD', n: 1 }, { pos: 'ST', group: 'FWD', n: 2 }, { pos: 'CF', group: 'FWD', n: 1 },
+];
+
 export async function claimRealSquad(admin: Admin, clubId: string) {
   const chosen: { id: string; position: PositionType }[] = [];
   const used = new Set<string>();
+  const shuffle = <T,>(a: T[]) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-  async function pickBand(pos: PositionType, min: number, max: number, n: number) {
+  // Набор по детальной позиции (в разумной ценовой вилке), с фолбэком на группу.
+  async function pickDetailed(pos: string, group: PositionType, n: number) {
     if (n <= 0) return;
-    const { data } = await admin
-      .from('players').select('id, position')
-      .is('club_id', null).eq('position', pos)
-      .gte('market_value', min).lte('market_value', max)
-      .order('market_value', { ascending: false }).limit(100);
-    const pool = (data ?? []).filter((p) => !used.has(p.id));
-    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    const lo = STARTER_FILLER_RANGE[0], hi = STARTER_QUALITY_RANGE[1];
+    const byDetail = await admin.from('players').select('id, position, primary_position')
+      .is('club_id', null).eq('primary_position', pos)
+      .gte('market_value', lo).lte('market_value', hi)
+      .order('market_value', { ascending: false }).limit(80);
+    let pool = (byDetail.data ?? []).filter((p) => !used.has(p.id));
+    if (pool.length < n) {
+      // Фолбэк: любая позиция той же широкой группы
+      const byGroup = await admin.from('players').select('id, position, primary_position')
+        .is('club_id', null).eq('position', group)
+        .gte('market_value', lo).lte('market_value', hi)
+        .order('market_value', { ascending: false }).limit(120);
+      pool = [...pool, ...(byGroup.data ?? []).filter((p) => !used.has(p.id) && !pool.some((x) => x.id === p.id))];
+    }
+    shuffle(pool);
     for (const p of pool.slice(0, n)) { used.add(p.id); chosen.push({ id: p.id, position: p.position as PositionType }); }
   }
 
-  for (const line of STARTER_PLAN) {
-    await pickBand(line.pos, STARTER_QUALITY_RANGE[0], STARTER_QUALITY_RANGE[1], line.quality);
-    await pickBand(line.pos, STARTER_FILLER_RANGE[0], STARTER_FILLER_RANGE[1], line.filler);
+  for (const line of DETAILED_PLAN) await pickDetailed(line.pos, line.group, line.n);
+
+  // Добор до 20 любыми свободными агентами в вилке
+  if (chosen.length < 20) {
+    const { data: extra } = await admin.from('players').select('id, position')
+      .is('club_id', null).gte('market_value', STARTER_FILLER_RANGE[0]).lte('market_value', STARTER_QUALITY_RANGE[1])
+      .order('market_value', { ascending: false }).limit(200);
+    for (const p of shuffle((extra ?? []).filter((x) => !used.has(x.id)))) {
+      if (chosen.length >= 20) break;
+      used.add(p.id); chosen.push({ id: p.id, position: p.position as PositionType });
+    }
   }
+
   if (chosen.length) {
     await admin.from('players').update({ club_id: clubId }).in('id', chosen.map((c) => c.id));
   }
