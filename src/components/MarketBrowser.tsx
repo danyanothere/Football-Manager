@@ -4,16 +4,16 @@ import { useMemo, useState } from 'react';
 import { Search, ArrowUpDown } from 'lucide-react';
 import { buyPlayer } from '@/app/dashboard/market/actions';
 import { PlayerIdentity, PositionBadge, Rating, MoneyValue } from './ui';
+import { POSITION_GROUPS } from '@/lib/game/positions';
 import type { PositionType } from '@/lib/game/types';
 
-export type MarketRow = { id: string; name: string; age: number; position: PositionType; ovr: number; price: number };
+export type MarketRow = { id: string; name: string; age: number; position: PositionType; detail: string; ovr: number; price: number };
 
-const POSITIONS: (PositionType | 'ALL')[] = ['ALL', 'GK', 'DEF', 'MID', 'FWD'];
 type Sort = 'price_desc' | 'price_asc' | 'ovr_desc' | 'ovr_asc' | 'age_asc';
 
 export default function MarketBrowser({ agents, budget }: { agents: MarketRow[]; budget: number }) {
   const [q, setQ] = useState('');
-  const [pos, setPos] = useState<PositionType | 'ALL'>('ALL');
+  const [pos, setPos] = useState<string>('ALL');
   const [maxPrice, setMaxPrice] = useState<number | ''>('');
   const [minOvr, setMinOvr] = useState<number | ''>('');
   const [affordable, setAffordable] = useState(false);
@@ -22,7 +22,7 @@ export default function MarketBrowser({ agents, budget }: { agents: MarketRow[];
   const rows = useMemo(() => {
     let r = agents.slice();
     if (q.trim()) { const s = q.toLowerCase(); r = r.filter((p) => p.name.toLowerCase().includes(s)); }
-    if (pos !== 'ALL') r = r.filter((p) => p.position === pos);
+    if (pos !== 'ALL') r = r.filter((p) => p.detail === pos);
     if (maxPrice !== '') r = r.filter((p) => p.price <= Number(maxPrice));
     if (minOvr !== '') r = r.filter((p) => p.ovr >= Number(minOvr));
     if (affordable) r = r.filter((p) => p.price <= budget);
@@ -46,8 +46,13 @@ export default function MarketBrowser({ agents, budget }: { agents: MarketRow[];
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Поиск игрока…"
             className={`${ctrl} w-full pl-8`} />
         </div>
-        <select value={pos} onChange={(e) => setPos(e.target.value as PositionType | 'ALL')} className={ctrl}>
-          {POSITIONS.map((p) => <option key={p} value={p}>{p === 'ALL' ? 'Все позиции' : p}</option>)}
+        <select value={pos} onChange={(e) => setPos(e.target.value)} className={ctrl}>
+          <option value="ALL">Все позиции</option>
+          {POSITION_GROUPS.map((g) => (
+            <optgroup key={g.group} label={g.label}>
+              {g.positions.map((p) => <option key={p} value={p}>{p}</option>)}
+            </optgroup>
+          ))}
         </select>
         <input value={maxPrice} onChange={(e) => setMaxPrice(e.target.value === '' ? '' : Number(e.target.value))}
           type="number" min={0} step={500000} placeholder="Макс. цена €" className={`${ctrl} w-[150px]`} />
@@ -91,7 +96,7 @@ export default function MarketBrowser({ agents, budget }: { agents: MarketRow[];
                 return (
                   <tr key={p.id} className="data-row border-b border-[var(--border)]">
                     <td className="py-2.5 pl-2 pr-3"><PlayerIdentity name={p.name} position={p.position} sub={`${p.age} лет`} /></td>
-                    <td className="py-2.5 px-3"><PositionBadge position={p.position} /></td>
+                    <td className="py-2.5 px-3"><PositionBadge position={p.detail} /></td>
                     <td className="py-2.5 px-3 text-center tabular text-[var(--text-secondary)]">{p.age}</td>
                     <td className="py-2.5 px-3"><div className="flex justify-center"><Rating value={p.ovr} size="sm" /></div></td>
                     <td className="py-2.5 px-3 text-right tabular">{<MoneyValue value={p.price} />}</td>

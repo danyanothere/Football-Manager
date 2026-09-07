@@ -5,17 +5,15 @@ import { CircleDot, Zap, Send, Flame, Shield, LayoutGrid, SlidersHorizontal, Rot
 import Pitch from './Pitch';
 import { PositionBadge } from './ui';
 import { saveTeam } from '@/app/dashboard/tactics/actions';
+import { positionGroup, slotCompatibility, SLOT_TO_POS } from '@/lib/game/positions';
 import type { PositionType, TacticStyle } from '@/lib/game/types';
 
 type FormationSlot = { slot: string; x: number; y: number; pos?: PositionType };
 export type Formation = { id: string; name: string; slots: FormationSlot[] };
-export type PL = { id: string; name: string; label: string; position: PositionType; ovr: number; fitness: number; is_injured: boolean };
+// position — ДЕТАЛЬНАЯ позиция игрока (CB/LB/CDM/…)
+export type PL = { id: string; name: string; label: string; position: string; ovr: number; fitness: number; is_injured: boolean };
 
-const SLOT_GROUP: Record<string, PositionType> = {
-  GK: 'GK', LB: 'DEF', LCB: 'DEF', CB: 'DEF', RCB: 'DEF', RB: 'DEF', LWB: 'DEF', RWB: 'DEF',
-  CDM: 'MID', LCM: 'MID', CM: 'MID', RCM: 'MID', CAM: 'MID', LM: 'MID', RM: 'MID',
-  LW: 'FWD', RW: 'FWD', LST: 'FWD', ST: 'FWD', RST: 'FWD', CF: 'FWD',
-};
+const SLOT_GROUP = SLOT_TO_POS;
 
 const STYLES: { value: TacticStyle; label: string; desc: string; Icon: typeof Zap }[] = [
   { value: 'possession', label: 'Владение', desc: 'Контроль мяча и короткий пас', Icon: CircleDot },
@@ -31,7 +29,7 @@ function assignByFit(ids: string[], slots: FormationSlot[], byId: Map<string, PL
   const out: Record<string, string> = {};
   for (const s of slots) {
     const need = s.pos ?? SLOT_GROUP[s.slot];
-    let pick = ids.find((id) => !used.has(id) && byId.get(id)?.position === need);
+    let pick = ids.find((id) => !used.has(id) && positionGroup(byId.get(id)?.position ?? 'CM') === need);
     if (!pick) pick = ids.find((id) => !used.has(id));
     if (pick) { used.add(pick); out[s.slot] = pick; }
   }
@@ -110,8 +108,9 @@ export default function TeamSetup({
     const pid = assignment[s.slot]; const p = pid ? byId.get(pid) : undefined;
     const grp = s.pos ?? SLOT_GROUP[s.slot];
     const isGkSlot = grp === 'GK';
-    const danger = isGkSlot ? (p?.position !== 'GK') : false;
-    const warn = !danger && p ? p.position !== grp : false;
+    const compat = p ? slotCompatibility(s.slot, p.position) : null;
+    const danger = compat?.tier === 'invalid';
+    const warn = !danger && (compat?.tier === 'ok' || compat?.tier === 'bad');
     const custom = customPos[s.slot];
     return {
       id: s.slot, x: custom?.x ?? s.x, y: custom?.y ?? s.y,

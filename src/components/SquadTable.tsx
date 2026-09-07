@@ -41,7 +41,7 @@ export default function SquadTable({
                 <td className="py-2.5 pl-2 pr-3">
                   <PlayerIdentity name={`${p.first_name} ${p.last_name}`} position={p.position} sub={`${p.age} лет`} />
                 </td>
-                <td className="py-2.5 px-3"><PositionBadge position={p.position} /></td>
+                <td className="py-2.5 px-3"><PositionBadge position={p.primary_position ?? p.position} /></td>
                 <td className="py-2.5 px-3 text-center tabular text-[var(--text-secondary)]">{p.age}</td>
                 <td className="py-2.5 px-3"><div className="flex justify-center"><Rating value={overall(p)} /></div></td>
                 <td className="py-2.5 px-3"><StatusPill p={p} /></td>

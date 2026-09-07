@@ -100,7 +100,7 @@ export default async function ClubProfile({ params, searchParams }: { params: Pr
                       <span className="font-medium">{p.first_name} {p.last_name}</span>
                     </span>
                   </td>
-                  <td className="py-2.5 px-2 text-center text-[var(--text-secondary)]">{p.position}</td>
+                  <td className="py-2.5 px-2 text-center text-[var(--text-secondary)]">{p.primary_position ?? p.position}</td>
                   <td className="py-2.5 px-2 text-center text-[var(--text-secondary)] tabular">{p.age}</td>
                   <td className="py-2.5 px-2 text-center stat-num tabular">{p.ovr}</td>
                   <td className="py-2.5 px-2 text-right tabular text-[var(--text-muted)]">{money(p.market_value)}</td>

@@ -19,7 +19,9 @@ export type Player = {
   first_name: string;
   last_name: string;
   age: number;
-  position: PositionType;
+  position: PositionType;            // широкая группа (для движка/OVR)
+  primary_position?: string;         // детальная позиция (CB/LB/CDM/…)
+  secondary_positions?: string[];
   preferred_slot: SlotCode;
   pace: number; shooting: number; passing: number; dribbling: number;
   defending: number; physical: number; goalkeeping: number;

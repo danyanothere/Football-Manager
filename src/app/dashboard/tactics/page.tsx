@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { ensureLineup } from '@/lib/game/league';
 import TeamSetup, { type Formation, type PL } from '@/components/TeamSetup';
 import { overall, type Player, type PositionType, type TacticStyle } from '@/lib/game/types';
+import { positionGroup } from '@/lib/game/positions';
 
 type LineRow = { slot: string | null; is_starter: boolean; players: Player };
 
@@ -35,7 +36,7 @@ export default async function TacticsPage() {
 
   const players: PL[] = ((allPlayers ?? []) as Player[]).map((p) => ({
     id: p.id, name: (p.last_name || p.first_name || '').trim(), label: label(p),
-    position: p.position, ovr: overall(p),
+    position: p.primary_position ?? p.position, ovr: overall(p),
     fitness: (p as unknown as { fitness?: number }).fitness ?? 100,
     is_injured: (p as unknown as { is_injured?: boolean }).is_injured ?? false,
   }));
@@ -54,7 +55,7 @@ export default async function TacticsPage() {
   const used = new Set<string>();
   for (const s of slots) {
     const need = s.pos ?? GRP[s.slot];
-    let pick = starterIds.find((id) => !used.has(id) && byId.get(id)?.position === need);
+    let pick = starterIds.find((id) => !used.has(id) && positionGroup(byId.get(id)?.position ?? 'CM') === need);
     if (!pick) pick = starterIds.find((id) => !used.has(id));
     if (pick) { used.add(pick); initialAssignment[s.slot] = pick; }
   }

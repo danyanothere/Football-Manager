@@ -1,6 +1,7 @@
 // Переиспользуемые презентационные UI-компоненты ClubSync.
 import type { ReactNode } from 'react';
 import type { PositionType } from '@/lib/game/types';
+import { positionGroup } from '@/lib/game/positions';
 
 /* ---------- Деньги ---------- */
 export function formatMoney(n: number): string {
@@ -59,12 +60,14 @@ const POS_META: Record<PositionType, { label: string; color: string }> = {
   MID: { label: 'MID', color: 'var(--pos-mid)' },
   FWD: { label: 'FWD', color: 'var(--pos-fwd)' },
 };
-export function PositionBadge({ position }: { position: PositionType }) {
-  const m = POS_META[position];
+// Принимает как широкую группу (GK/DEF/MID/FWD), так и детальную позицию
+// (CB/LB/CDM/…): текст = позиция как есть, цвет = по группе.
+export function PositionBadge({ position }: { position: string }) {
+  const color = POS_META[positionGroup(position)].color;
   return (
     <span className="inline-flex items-center justify-center min-w-[42px] h-[22px] px-2 rounded-md text-[11px] font-bold tabular"
-      style={{ color: m.color, background: `color-mix(in srgb, ${m.color} 14%, transparent)` }}>
-      {m.label}
+      style={{ color, background: `color-mix(in srgb, ${color} 14%, transparent)` }}>
+      {position}
     </span>
   );
 }
