@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { playFriendly, startSeason, submitLineup } from './actions';
 import { PageHeader, ClubBadge } from '@/components/ui';
+import AutoRefresh from '@/components/AutoRefresh';
 import { overall, type Player, type PositionType } from '@/lib/game/types';
 import { Swords, CalendarDays, ChevronRight, AlertTriangle, CheckCircle2, Clock, Play, User as UserIcon, Bot } from 'lucide-react';
 
@@ -93,9 +94,10 @@ export default async function MatchLobby() {
     ? await supabase.from('fixture_submissions').select('id').eq('fixture_id', next.id).eq('club_id', club.id).maybeSingle()
     : { data: null };
   const iSubmitted = !!mySub;
-  const oppReadyAt = next ? (isHome ? next.away_ready_at : next.home_ready_at) : null;
   const lifecycle = next?.lifecycle ?? null;
   const simulated = lifecycle === 'simulated_hidden';
+  const ready = lifecycle === 'ready' || simulated;          // матч готов к старту
+  const waitingOpponent = !!next && iSubmitted && !ready;    // ждём соперника-человека
 
   const { data: oppTactics } = nextOpp
     ? await supabase.from('tactics').select('style').eq('club_id', nextOpp.id).maybeSingle()
@@ -163,11 +165,12 @@ export default async function MatchLobby() {
           </div>
         )}
         <div className="px-8 pb-8 flex flex-col items-center gap-3">
+          {waitingOpponent && <AutoRefresh clubId={club.id} />}
           <div className="flex flex-wrap gap-3 justify-center">
             {!next ? (
               <form action={startSeason}><button className="btn btn-primary"><CalendarDays size={16} /> Начать сезон</button></form>
-            ) : simulated ? (
-              <Link href={`/dashboard/match/${next.id}`} className="btn btn-primary"><Play size={16} /> Смотреть матч</Link>
+            ) : ready ? (
+              <Link href={`/dashboard/match/${next.id}`} className="btn btn-primary"><Play size={16} /> Открыть матч</Link>
             ) : !iSubmitted ? (
               <form action={submitLineup}>
                 <input type="hidden" name="fixtureId" value={next.id} />
@@ -178,18 +181,26 @@ export default async function MatchLobby() {
                 style={{ background: 'var(--accent-soft)' }}>
                 <CheckCircle2 size={16} /> Ты готов
                 <span className="text-[var(--text-muted)] font-normal inline-flex items-center gap-1 ml-1">
-                  <Clock size={13} /> {oppReadyAt ? 'соперник тоже готов — матч рассчитывается…' : 'ожидаем соперника…'}
+                  <Clock size={13} /> ожидаем соперника…
                 </span>
               </div>
             )}
-            <form action={playFriendly}><button className="btn btn-secondary">Товарищеский</button></form>
           </div>
-          {next && !iSubmitted && !simulated && (
+          {next && !iSubmitted && !ready && (
             <p className="text-xs text-[var(--text-muted)] text-center max-w-sm">
               После подтверждения состав и тактика на этот матч будут зафиксированы.
             </p>
           )}
         </div>
+      </div>
+
+      {/* Товарищеский — отдельное действие, не соседняя CTA */}
+      <div className="flex items-center justify-between gap-4 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] px-5 py-4 mb-8">
+        <div>
+          <div className="font-semibold text-sm">Товарищеский матч</div>
+          <div className="text-xs text-[var(--text-muted)] mt-0.5">Быстрый матч против бота — без влияния на таблицу</div>
+        </div>
+        <form action={playFriendly}><button className="btn btn-secondary"><Swords size={15} /> Новый товарищеский</button></form>
       </div>
 
       {/* Recent */}

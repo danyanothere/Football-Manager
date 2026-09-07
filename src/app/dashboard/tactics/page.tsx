@@ -63,7 +63,7 @@ export default async function TacticsPage() {
   const bench = [...benchIds, ...starterIds.filter((id) => !used.has(id))];
 
   return (
-    <div className="max-w-5xl mx-auto px-4 md:px-8 py-6 md:py-8">
+    <div className="max-w-[1440px] mx-auto px-4 md:px-8 py-6 md:py-8">
       <h1 className="font-display text-3xl font-semibold mb-1">Тактика</h1>
       <p className="text-sm text-[var(--text-muted)] mb-5">Состав на матч, расстановка и установки — всё на одной странице.</p>
       <TeamSetup

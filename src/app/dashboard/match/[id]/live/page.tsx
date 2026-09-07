@@ -5,8 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { overall, type Player } from '@/lib/game/types';
 import type { TeamMatchStats } from '@/lib/game/engine';
 import MatchViewer from '@/components/MatchViewer';
-import { markViewed, skipMatch } from '../../actions';
-import { Eye, SkipForward } from 'lucide-react';
+import { instantResult, finishWatch } from '../../actions';
 
 type ClubMeta = { name: string; short_name: string; primary_color: string; secondary_color: string };
 type RP = { name: string; x: number; y: number; position: string };
@@ -38,7 +37,7 @@ export default async function LivePage({ params }: { params: Promise<{ id: strin
   const isParticipant = myClub && (fixture.home_club_id === myClub.id || fixture.away_club_id === myClub.id);
   const published = fixture.lifecycle === 'published';
   if (!published && !isParticipant) redirect('/dashboard/match');
-  // Смотреть можно только рассчитанный матч
+  // Смотреть можно только рассчитанный/опубликованный матч; иначе назад к гейту
   if (!published && fixture.lifecycle !== 'simulated_hidden') redirect(`/dashboard/match/${id}`);
 
   const home = fixture.home as unknown as ClubMeta;
@@ -56,7 +55,6 @@ export default async function LivePage({ params }: { params: Promise<{ id: strin
   }
 
   const [hMeta, aMeta] = await Promise.all([meta(supabase, fixture.home_club_id), meta(supabase, fixture.away_club_id)]);
-  const showFinish = isParticipant && !published; // после просмотра — опубликовать/отчёт
 
   return (
     <div className="app-content max-w-[1400px]">
@@ -73,23 +71,12 @@ export default async function LivePage({ params }: { params: Promise<{ id: strin
           home={{ name: home.name, short: home.short_name, color: home.primary_color, textColor: home.secondary_color, formation: hMeta.formation, ovr: hMeta.ovr, players: lineups.home.players }}
           away={{ name: away.name, short: away.short_name, color: away.primary_color, textColor: away.secondary_color, formation: aMeta.formation, ovr: aMeta.ovr, players: lineups.away.players }}
           stats={stats as unknown as { home: Record<string, number>; away: Record<string, number> } ?? null}
-          reportHref={`/dashboard/match/${id}/report`}
+          reportHref={published ? `/dashboard/match/${id}/report` : undefined}
+          instantAction={published ? undefined : instantResult}
+          finishAction={published ? undefined : finishWatch}
         />
       ) : (
         <p className="text-sm text-[var(--text-muted)] py-10 text-center">Нет данных матча для просмотра.</p>
-      )}
-
-      {showFinish && (
-        <div className="mt-5 flex flex-wrap gap-3 justify-center">
-          <form action={markViewed}>
-            <input type="hidden" name="fixtureId" value={fixture.id} />
-            <button className="btn btn-primary"><Eye size={16} /> Досмотрел — к отчёту</button>
-          </form>
-          <form action={skipMatch}>
-            <input type="hidden" name="fixtureId" value={fixture.id} />
-            <button className="btn btn-secondary"><SkipForward size={16} /> Пропустить</button>
-          </form>
-        </div>
       )}
     </div>
   );

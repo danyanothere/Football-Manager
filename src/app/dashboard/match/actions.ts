@@ -6,7 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
 import { ensureSeason, createBotClub, generateSchedule } from '@/lib/game/league';
 import { ensureAutoSubmission, submitHumanLineup } from '@/lib/game/submissions';
-import { resolveFixture, recordView } from '@/lib/game/orchestrator';
+import { resolveFixture, recordView, ensureSimulated, tryPublish } from '@/lib/game/orchestrator';
 import { applyTransaction } from '@/lib/game/finance';
 import { SEASON_SPONSOR_REWARD } from '@/lib/game/economy';
 import { LC } from '@/lib/game/lifecycle';
@@ -35,39 +35,62 @@ export async function submitLineup(formData: FormData) {
   revalidatePath('/dashboard/match');
   revalidatePath('/dashboard');
 
-  // Матч рассчитан (соперник тоже готов / бот) → к просмотру. Иначе ждём соперника.
-  if (lifecycle === LC.HIDDEN || lifecycle === LC.PUBLISHED) redirect(`/dashboard/match/${fixtureId}`);
+  // Соперник-бот/оба готовы → фикстура READY, диспетчер покажет «Матч готов».
+  // Иначе ждём соперника-человека.
+  if (lifecycle === LC.READY || lifecycle === LC.HIDDEN || lifecycle === LC.PUBLISHED) redirect(`/dashboard/match/${fixtureId}`);
   redirect('/dashboard/match?waiting=1');
 }
 
-async function recordAndReport(fixtureId: string, mode: 'complete' | 'skip') {
-  const { user } = await requireClub();
+// Проверка участия (через service role, но сверяем владельца)
+async function assertParticipant(admin: ReturnType<typeof createAdminClient>, fixtureId: string, clubId: string) {
+  const { data: fx } = await admin.from('fixtures').select('home_club_id, away_club_id').eq('id', fixtureId).maybeSingle();
+  if (!fx || (fx.home_club_id !== clubId && fx.away_club_id !== clubId)) redirect('/dashboard/match');
+}
+
+// «Смотреть матч»: рассчитываем (если ещё нет) и открываем live-вьюер.
+export async function watchMatch(formData: FormData) {
+  const fixtureId = String(formData.get('fixtureId') ?? '');
+  const { clubId } = await requireClub();
   const admin = createAdminClient();
-  await recordView(admin, fixtureId, user.id, mode);
-  revalidatePath('/dashboard/match');
-  revalidatePath('/dashboard');
-  // Всегда ведём в отчёт этого матча (если опубликован); диспетчер разберётся.
-  redirect(`/dashboard/match/${fixtureId}/report`);
+  await assertParticipant(admin, fixtureId, clubId);
+  await ensureSimulated(admin, fixtureId);
+  redirect(`/dashboard/match/${fixtureId}/live`);
 }
 
-// Досмотрел матч → к отчёту.
-export async function markViewed(formData: FormData) {
-  await recordAndReport(String(formData.get('fixtureId') ?? ''), 'complete');
-}
-
-// Пропустить просмотр (без пересимуляции) → к отчёту.
-export async function skipMatch(formData: FormData) {
-  await recordAndReport(String(formData.get('fixtureId') ?? ''), 'skip');
-}
-
-// Явное решение пользователя «Симулировать мгновенно» → сразу отчёт.
-export async function instantSimulate(formData: FormData) {
-  await recordAndReport(String(formData.get('fixtureId') ?? ''), 'skip');
-}
-
-// Быстрый товарищеский матч против бота (единый pipeline: submission → resolve).
-export async function playFriendly() {
+// «Получить результат сразу» / «Показать итог»: рассчитать, отметить просмотр,
+// опубликовать (для матча с ботом — сразу) и открыть отчёт. Без проигрывания.
+export async function instantResult(formData: FormData) {
+  const fixtureId = String(formData.get('fixtureId') ?? '');
   const { user, clubId } = await requireClub();
+  const admin = createAdminClient();
+  await assertParticipant(admin, fixtureId, clubId);
+  await ensureSimulated(admin, fixtureId);
+  await recordView(admin, fixtureId, user.id, 'skip');
+  // Матч с ботом или все люди готовы → публикуется сразу (tryPublish решает).
+  const published = await tryPublish(admin, fixtureId);
+  revalidatePath('/dashboard/match'); revalidatePath('/dashboard');
+  if (published) redirect(`/dashboard/match/${fixtureId}/report`);
+  // HvH: соперник ещё не готов — результат появится, когда оба закончат
+  redirect(`/dashboard/match/${fixtureId}`);
+}
+
+// «Досмотрел» на FULL_TIME: отметить просмотр и открыть отчёт.
+export async function finishWatch(formData: FormData) {
+  const fixtureId = String(formData.get('fixtureId') ?? '');
+  const { user, clubId } = await requireClub();
+  const admin = createAdminClient();
+  await assertParticipant(admin, fixtureId, clubId);
+  await ensureSimulated(admin, fixtureId);
+  await recordView(admin, fixtureId, user.id, 'complete');
+  const published = await tryPublish(admin, fixtureId);
+  revalidatePath('/dashboard/match'); revalidatePath('/dashboard');
+  if (published) redirect(`/dashboard/match/${fixtureId}/report`);
+  redirect(`/dashboard/match/${fixtureId}`);
+}
+
+// Новый товарищеский матч против бота: создаём → READY → диспетчер (гейт).
+export async function playFriendly() {
+  const { clubId } = await requireClub();
   const admin = createAdminClient();
 
   let { data: bot } = await admin.from('clubs').select('id').eq('is_bot', true).limit(1).maybeSingle();
@@ -80,11 +103,11 @@ export async function playFriendly() {
     scheduled_at: new Date().toISOString(), status: 'scheduled', lifecycle: LC.SCHEDULED,
   }).select().single();
 
-  await ensureAutoSubmission(admin, fixture!.id, clubId, false); // снимок текущего состава игрока
+  await ensureAutoSubmission(admin, fixture!.id, clubId, false);   // текущий состав игрока
   await ensureAutoSubmission(admin, fixture!.id, bot.id, true);
-  await resolveFixture(admin, fixture!.id);
-  void user;
-  redirect(`/dashboard/match/${fixture!.id}`);
+  await resolveFixture(admin, fixture!.id); // → READY (не симулируем заранее)
+  revalidatePath('/dashboard/match');
+  redirect(`/dashboard/match/${fixture!.id}`); // диспетчер → «Матч готов»
 }
 
 // Запустить сезон: сгенерировать расписание (матчи разрешает orchestrator/cron).

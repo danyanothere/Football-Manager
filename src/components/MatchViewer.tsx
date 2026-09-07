@@ -60,14 +60,16 @@ function liveStats(revealed: REvent[], homeClubId: string) {
 }
 
 export default function MatchViewer({
-  fixtureId, homeClubId, myClubId, home, away, stats, warnings, roundResultsHref, reportHref,
+  fixtureId, homeClubId, myClubId, home, away, stats, warnings, reportHref,
+  instantAction, finishAction,
 }: {
   fixtureId: string; homeClubId: string; myClubId: string | null;
   home: Team; away: Team;
   stats?: { home: Record<string, number>; away: Record<string, number> } | null;
   warnings?: string[];
-  roundResultsHref?: string;
   reportHref?: string;
+  instantAction?: (fd: FormData) => void | Promise<void>; // «Сразу к результату» / «Показать итог»
+  finishAction?: (fd: FormData) => void | Promise<void>;  // «К отчёту» на FULL_TIME
 }) {
   const [phase, setPhase] = useState<Phase>('PRE');
   const [halfDur, setHalfDur] = useState(60); // сек на тайм (≈2 мин на матч)
@@ -389,7 +391,15 @@ export default function MatchViewer({
                     ))}
                   </div>
                 </div>
-                <button onClick={startMatch} className="btn btn-primary px-8">Начать матч</button>
+                <div className="flex flex-col items-center gap-2">
+                  <button onClick={startMatch} className="btn btn-primary px-8"><Play size={16} /> Начать просмотр</button>
+                  {instantAction && (
+                    <form action={instantAction}>
+                      <input type="hidden" name="fixtureId" value={fixtureId} />
+                      <button className="btn btn-ghost btn-sm text-[var(--text-muted)]">Сразу к результату</button>
+                    </form>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -428,6 +438,13 @@ export default function MatchViewer({
                   className={`px-2 h-7 rounded-[6px] text-xs font-semibold ${speed === s ? 'bg-[var(--accent)] text-[var(--accent-ink)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>{s}x</button>
               ))}
             </div>
+            {instantAction && (
+              <form action={instantAction}>
+                <input type="hidden" name="fixtureId" value={fixtureId} />
+                <button onClick={() => { setPlaying(false); playingRef.current = false; cancelAnimationFrame(raf.current); }}
+                  className="btn btn-secondary btn-sm px-2 whitespace-nowrap">Показать итог</button>
+              </form>
+            )}
           </div>
         )}
       </div>
@@ -523,15 +540,18 @@ export default function MatchViewer({
 
       {phase === 'FULL' && (
         <div className="mt-6 flex gap-3">
-          {reportHref ? (
+          {finishAction ? (
+            <>
+              <Link href="/dashboard/table" className="btn btn-secondary flex-1 justify-center">Таблица</Link>
+              <form action={finishAction} className="flex-1">
+                <input type="hidden" name="fixtureId" value={fixtureId} />
+                <button className="btn btn-primary w-full justify-center">К отчёту <ChevronRight size={16} /></button>
+              </form>
+            </>
+          ) : reportHref ? (
             <>
               <Link href="/dashboard/table" className="btn btn-secondary flex-1 justify-center">Таблица</Link>
               <Link href={reportHref} className="btn btn-primary flex-1 justify-center">К отчёту <ChevronRight size={16} /></Link>
-            </>
-          ) : roundResultsHref ? (
-            <>
-              <Link href="/dashboard/table" className="btn btn-secondary flex-1 justify-center">Таблица</Link>
-              <Link href={roundResultsHref} className="btn btn-primary flex-1 justify-center">Результаты тура <ChevronRight size={16} /></Link>
             </>
           ) : (
             <>

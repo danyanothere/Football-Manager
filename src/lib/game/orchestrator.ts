@@ -82,29 +82,48 @@ export async function resolveFixture(admin: Admin, fixtureId: string): Promise<s
   const rd = matchReadiness(home, away, now, deadlineMs);
   if (!rd.ready) return fx.lifecycle;
 
-  // READY → атомарный lock → SIMULATING (только один воркер)
-  await admin.from('fixtures').update({ lifecycle: LC.READY }).eq('id', fx.id).in('lifecycle', [LC.SCHEDULED, LC.WAITING]);
-  const { data: locked } = await admin.from('fixtures')
-    .update({ lifecycle: LC.SIMULATING }).eq('id', fx.id).eq('lifecycle', LC.READY)
-    .select('id').maybeSingle();
-  if (!locked) return (await loadFixture(admin, fx.id))?.lifecycle ?? LC.SIMULATING; // кто-то другой уже симулирует
-
-  const result = await simulateReadyFixture(admin, fx);
-  if (!result) {
-    await admin.from('fixtures').update({ lifecycle: LC.WAITING }).eq('id', fx.id); // откат, если submissions пропали
-    return LC.WAITING;
-  }
-
-  // Публикация: нет людей → сразу; иначе ждём просмотра/дедлайна
   const humans = [home.ownerId, away.ownerId].filter(Boolean) as string[];
-  if (humans.length === 0) {
+  const deadlinePassed = deadlineMs != null && now >= deadlineMs;
+
+  // BOT vs BOT (или дедлайн для людей): симулируем и публикуем сразу
+  if (humans.length === 0 || deadlinePassed) {
+    await admin.from('fixtures').update({ lifecycle: LC.READY }).eq('id', fx.id).in('lifecycle', [LC.SCHEDULED, LC.WAITING]);
+    const { data: locked } = await admin.from('fixtures')
+      .update({ lifecycle: LC.SIMULATING }).eq('id', fx.id).eq('lifecycle', LC.READY).select('id').maybeSingle();
+    if (!locked) return (await loadFixture(admin, fx.id))?.lifecycle ?? LC.SIMULATING;
+    const result = await simulateReadyFixture(admin, fx);
+    if (!result) { await admin.from('fixtures').update({ lifecycle: LC.WAITING }).eq('id', fx.id); return LC.WAITING; }
     await publishFixture(admin, fx.id);
     return LC.PUBLISHED;
   }
-  for (const uid of humans) {
-    await notifyClubOwner(admin, uid === home.ownerId ? fx.home_club_id : fx.away_club_id,
-      'MATCH_READY', 'Матч готов к просмотру', 'Соперник подтвердил состав. Матч рассчитан — можно смотреть.', '/dashboard/match');
+
+  // Участник-человек: только READY. Симуляция запускается ПО ВЫБОРУ игрока
+  // (Смотреть / Результат сразу) — BOT-матч заранее НЕ рассчитывается.
+  const { data: becameReady } = await admin.from('fixtures')
+    .update({ lifecycle: LC.READY }).eq('id', fx.id).in('lifecycle', [LC.SCHEDULED, LC.WAITING]).select('id').maybeSingle();
+  if (becameReady) {
+    for (const uid of humans) {
+      await notifyClubOwner(admin, uid === home.ownerId ? fx.home_club_id : fx.away_club_id,
+        'MATCH_READY', 'Соперник готов', 'Матч готов к старту — выберите «Смотреть» или «Результат сразу».', '/dashboard/match');
+    }
   }
+  return LC.READY;
+}
+
+// Гарантировать расчёт матча (READY → simulated_hidden) по требованию игрока.
+// Идемпотентно; атомарный lock. Возвращает актуальный lifecycle.
+export async function ensureSimulated(admin: Admin, fixtureId: string): Promise<string> {
+  const fx = await loadFixture(admin, fixtureId);
+  if (!fx) return 'missing';
+  if (fx.lifecycle === LC.HIDDEN || fx.lifecycle === LC.PUBLISHED) return fx.lifecycle;
+  // Ещё не готов (нет обеих submissions) — попробуем довести до READY
+  if (fx.lifecycle !== LC.READY) { const lc = await resolveFixture(admin, fixtureId); if (lc !== LC.READY) return lc; }
+  const { data: locked } = await admin.from('fixtures')
+    .update({ lifecycle: LC.SIMULATING }).eq('id', fixtureId).eq('lifecycle', LC.READY).select('id').maybeSingle();
+  if (!locked) return (await loadFixture(admin, fixtureId))?.lifecycle ?? LC.SIMULATING;
+  const fresh = await loadFixture(admin, fixtureId);
+  const result = fresh ? await simulateReadyFixture(admin, fresh) : null;
+  if (!result) { await admin.from('fixtures').update({ lifecycle: LC.READY }).eq('id', fixtureId); return LC.READY; }
   return LC.HIDDEN;
 }
 

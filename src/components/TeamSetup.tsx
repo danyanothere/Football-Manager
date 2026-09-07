@@ -114,7 +114,8 @@ export default function TeamSetup({
     const custom = customPos[s.slot];
     return {
       id: s.slot, x: custom?.x ?? s.x, y: custom?.y ?? s.y,
-      label: p?.label ?? '—', name: p?.name ?? '', color: clubPrimary, textColor: clubSecondary,
+      // В кружке — ДЕТАЛЬНАЯ позиция игрока (LB/CB/CM…), под кружком — фамилия
+      label: p?.position ?? '—', name: p?.name ?? '', color: clubPrimary, textColor: clubSecondary,
       gk: isGkSlot, warn, danger, glow: sel?.type === 'slot' && sel.slot === s.slot,
       onClick: () => clickSlot(s.slot),
     };
@@ -144,11 +145,11 @@ export default function TeamSetup({
   );
 
   return (
-    <div className="grid lg:grid-cols-[1.7fr_1fr] gap-6 items-start">
+    <div className="grid lg:grid-cols-[minmax(0,1.7fr)_minmax(300px,0.85fr)] gap-5 items-start">
       {/* ЛЕВО: поле + скамейка */}
-      <div className="space-y-4">
+      <div className="space-y-4 min-w-0">
         <div className="card overflow-hidden">
-          <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border)]">
+          <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border)]">
             <div>
               <h2 className="text-[15px] font-semibold">Состав на матч</h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">Тапни игрока и запасного, чтобы поменять · перетаскивай для расстановки</p>
@@ -157,16 +158,21 @@ export default function TeamSetup({
               {formation.name} · {styleLabel}
             </span>
           </div>
-          <div className="p-4"><Pitch players={positioned} onMove={moveSlot} /></div>
-          <div className="flex items-center justify-between gap-3 px-5 py-3 border-t border-[var(--border)]">
+          <div className="p-4"><div className="mx-auto max-w-[780px]"><Pitch players={positioned} onMove={moveSlot} /></div></div>
+          <div className="flex items-center justify-between gap-3 px-5 py-3 border-t border-[var(--border)] flex-wrap">
             <span className="flex items-center gap-2 text-[13px] text-[var(--text-secondary)]">
               {!gkOk ? <><AlertTriangle size={15} className="text-[var(--red)]" /> Поставьте вратаря на GK</>
-                : warnings ? <><AlertTriangle size={15} className="text-[#f2b84b]" /> Не на своей позиции: {warnings} · −эффективность</>
+                : warnings ? <><AlertTriangle size={15} className="text-[#f2b84b]" /> Не на своей позиции: {warnings}</>
                 : <><Move size={16} className="text-[var(--accent)]" /> Состав в порядке</>}
             </span>
             <button onClick={() => setCustomPos({})} disabled={Object.keys(customPos).length === 0} className="btn btn-secondary btn-sm">
               <RotateCcw size={15} /> Сбросить позиции
             </button>
+          </div>
+          {/* Легенда: что значат кольца на игроках */}
+          <div className="px-5 pb-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--text-muted)]">
+            <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded-full border-2 border-dashed" style={{ borderColor: '#f2b84b' }} /> не на своей позиции (−эффективность)</span>
+            <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded-full border-2 border-dashed" style={{ borderColor: 'var(--red)' }} /> не вратарь на GK</span>
           </div>
         </div>
 
