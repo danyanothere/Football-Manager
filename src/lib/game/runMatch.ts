@@ -11,9 +11,9 @@ import {
   effectiveMultiplier, rollInjuryDuration,
   FITNESS_MATCH_LOSS_BASE, FITNESS_RECOVERY, LEAGUE_HOME_INCOME, LEAGUE_WAGE_PER_ROUND,
   MORALE_WIN, MORALE_DRAW, MORALE_LOSS, MORALE_GOAL_BONUS, MORALE_RED_PENALTY, FORM_WEIGHT_NEW,
-  FRIENDLY_FITNESS_MULTIPLIER, FRIENDLY_INJURY_MULTIPLIER,
+  FRIENDLY_FITNESS_MULTIPLIER, FRIENDLY_INJURY_MULTIPLIER, MAX_SUBSTITUTIONS,
 } from './config';
-import { simulateMatch, type EngineTeam, type EnginePlayer, type SubRule, type MatchResult } from './engine';
+import { simulateMatch, type EngineTeam, type EnginePlayer, type SubRule, type MatchResult, type ManualSub } from './engine';
 import { applyResult, type StandRow } from './standings';
 import { SLOT_TO_POS, slotCompatibility } from './positions';
 import { LC } from './lifecycle';
@@ -135,6 +135,64 @@ export async function simulateReadyFixture(admin: Admin, fx: FixtureLite): Promi
 
   await admin.from('fixtures').update({ seed, status: 'live', lifecycle: LC.HIDDEN }).eq('id', fx.id);
   return result;
+}
+
+// Ручная замена во время LIVE-просмотра: валидация + пере-симуляция остатка по
+// тому же seed (прошлое неизменно, будущее меняется). Возвращает лимит/ошибку.
+export async function applyLiveSub(
+  admin: Admin, fixtureId: string, clubId: string, minute: number, outId: string, inId: string,
+): Promise<{ ok: boolean; error?: string; subsUsed?: number }> {
+  const { data: fx } = await admin.from('fixtures')
+    .select('seed, home_club_id, away_club_id, season_id, lifecycle').eq('id', fixtureId).maybeSingle();
+  if (!fx) return { ok: false, error: 'Матч не найден.' };
+  if (fx.lifecycle !== LC.HIDDEN) return { ok: false, error: 'Замены доступны только во время просмотра.' };
+  const side: 'home' | 'away' = clubId === fx.home_club_id ? 'home' : clubId === fx.away_club_id ? 'away' : (null as never);
+  if (side === null) return { ok: false, error: 'Ваш клуб не участвует в матче.' };
+
+  const subs = await loadSubmissions(admin, fixtureId);
+  const snap = subs.get(clubId);
+  if (!snap) return { ok: false, error: 'Нет состава.' };
+
+  const { data: sim } = await admin.from('fixture_simulations').select('seed, factors').eq('fixture_id', fixtureId).maybeSingle();
+  const seed = fx.seed ?? sim?.seed ?? 0;
+  const prev = ((sim?.factors as { manualSubs?: ManualSub[] })?.manualSubs ?? []).filter(Boolean);
+
+  // Текущий состав стороны с учётом прежних замен
+  const mineSubs = prev.filter((m) => m.side === side);
+  if (mineSubs.length >= MAX_SUBSTITUTIONS) return { ok: false, error: `Лимит замен исчерпан (${MAX_SUBSTITUTIONS}).` };
+  const outIds = new Set(mineSubs.map((m) => m.outId));
+  const inIds = new Set(mineSubs.map((m) => m.inId));
+  const fieldIds = new Set([...snap.starters.map((s) => s.player_id).filter((id) => !outIds.has(id)), ...inIds]);
+  if (!fieldIds.has(outId)) return { ok: false, error: 'Этот игрок не на поле.' };
+  const benchAvail = new Set(snap.bench.filter((id) => !inIds.has(id)));
+  if (!benchAvail.has(inId)) return { ok: false, error: 'Игрок недоступен на замену.' };
+  if (outId === inId) return { ok: false, error: 'Нельзя заменить игрока на самого себя.' };
+  const { data: inPl } = await admin.from('players').select('is_injured').eq('id', inId).maybeSingle();
+  if (inPl?.is_injured) return { ok: false, error: 'Игрок травмирован.' };
+
+  const m = Math.max(1, Math.min(90, Math.round(minute) || 1));
+  const manualSubs: ManualSub[] = [...prev, { minute: m, side, outId, inId }];
+
+  // Пере-симуляция с новым списком замен
+  const home = await buildTeamFromSubmission(admin, fx.home_club_id, subs.get(fx.home_club_id)!);
+  const away = await buildTeamFromSubmission(admin, fx.away_club_id, subs.get(fx.away_club_id)!);
+  const result = simulateMatch(home, away, seed, manualSubs);
+
+  const lineups = await buildLineupSnapshot(admin, fx.home_club_id, fx.away_club_id, home, away);
+  const ratings: Record<string, number> = {};
+  for (const [id, c] of Object.entries(result.contributions)) ratings[id] = Math.round(c.rating * 10) / 10;
+  await admin.from('fixture_simulations').upsert({
+    fixture_id: fixtureId, home_score: result.homeScore, away_score: result.awayScore,
+    seed, stats: result.stats, lineups, ratings,
+    factors: { contributions: result.contributions, manualSubs }, simulated_at: new Date().toISOString(),
+  }, { onConflict: 'fixture_id' });
+  await admin.from('match_events').delete().eq('fixture_id', fixtureId);
+  await admin.from('match_events').insert(result.events.map((e) => ({
+    fixture_id: fixtureId, minute: e.minute, type: e.type, club_id: e.clubId ?? null, player_id: e.playerId ?? null,
+    detail: { ...e.detail, text: e.text },
+  })));
+
+  return { ok: true, subsUsed: mineSubs.length + 1 };
 }
 
 // Опубликовать скрытый матч: атомарный переход simulated_hidden → published.

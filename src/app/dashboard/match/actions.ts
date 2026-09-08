@@ -7,6 +7,7 @@ import { revalidatePath } from 'next/cache';
 import { ensureSeason, createBotClub, generateSchedule } from '@/lib/game/league';
 import { ensureAutoSubmission, submitHumanLineup } from '@/lib/game/submissions';
 import { resolveFixture, recordView, ensureSimulated, tryPublish } from '@/lib/game/orchestrator';
+import { applyLiveSub } from '@/lib/game/runMatch';
 import { applyTransaction } from '@/lib/game/finance';
 import { SEASON_SPONSOR_REWARD } from '@/lib/game/economy';
 import { LC } from '@/lib/game/lifecycle';
@@ -84,6 +85,18 @@ export async function finishWatch(formData: FormData) {
   await tryPublish(admin, fixtureId);
   revalidatePath('/dashboard/match'); revalidatePath('/dashboard');
   redirect(`/dashboard/match/${fixtureId}/report`);
+}
+
+// Ручная замена во время LIVE-просмотра (влияет на будущий ход матча).
+export async function subLive(formData: FormData): Promise<{ ok: boolean; error?: string; subsUsed?: number }> {
+  const fixtureId = String(formData.get('fixtureId') ?? '');
+  const outId = String(formData.get('outId') ?? '');
+  const inId = String(formData.get('inId') ?? '');
+  const minute = Number(formData.get('minute') ?? 0);
+  const { clubId } = await requireClub();
+  const admin = createAdminClient();
+  await assertParticipant(admin, fixtureId, clubId);
+  return applyLiveSub(admin, fixtureId, clubId, minute, outId, inId);
 }
 
 // Новый товарищеский матч против бота: создаём → READY → диспетчер (гейт).

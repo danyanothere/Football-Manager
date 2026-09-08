@@ -141,7 +141,9 @@ function ratings(team: EngineTeam, onField: EnginePlayer[]) {
   return { attack, defense, control, gk, fwdPace };
 }
 
-export function simulateMatch(home: EngineTeam, away: EngineTeam, seed: number): MatchResult {
+export type ManualSub = { minute: number; side: 'home' | 'away'; outId: string; inId: string };
+
+export function simulateMatch(home: EngineTeam, away: EngineTeam, seed: number, manualSubs: ManualSub[] = []): MatchResult {
   const rnd = mulberry32(seed);
   const events: MatchEvent[] = [];
 
@@ -247,6 +249,26 @@ export function simulateMatch(home: EngineTeam, away: EngineTeam, seed: number):
   for (let minute = 1; minute <= 90; minute++) {
     if (minute === 45) {
       events.push({ minute, type: 'halftime', text: `Перерыв. ${home.name} ${homeScore}:${awayScore} ${away.name}. Команды меняются сторонами.` });
+    }
+
+    // Ручные замены менеджера на этой минуте (приоритет над авто-правилами)
+    for (const ms of manualSubs) {
+      if (ms.minute !== minute) continue;
+      const side = ms.side;
+      if (subsCount[side] >= MAX_SUBSTITUTIONS) continue;
+      const outIdx = field[side].findIndex((p) => p.id === ms.outId && !sentOff.has(p.id));
+      const inIdx = benchLeft[side].findIndex((p) => p.id === ms.inId);
+      if (outIdx === -1 || inIdx === -1) continue;
+      const outP = field[side][outIdx];
+      const inP = benchLeft[side].splice(inIdx, 1)[0];
+      field[side][outIdx] = inP;
+      const c = ensure(inP, minute); c.minutes = 90 - minute;
+      subsCount[side]++;
+      events.push({
+        minute, type: 'substitution', clubId: teams[side].clubId, playerId: inP.id,
+        detail: { out: outP.id, in: inP.id, manual: true },
+        text: `${minute}' Замена (${teams[side].name}): ${inP.name} вместо ${outP.name}`,
+      });
     }
 
     for (const side of ['home', 'away'] as const) {

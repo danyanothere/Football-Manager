@@ -12,6 +12,8 @@ type SnapPlayer = { name: string; x: number; y: number; position: string };
 type Team = { name: string; short: string; color: string; textColor: string; formation: string | null; ovr: number | null; players: SnapPlayer[] };
 type REvent = { id: string; minute: number; type: string; clubId: string | null; text: string };
 type Phase = 'PRE' | 'FIRST' | 'HALF' | 'SECOND' | 'FULL';
+type SubP = { id: string; name: string; pos: string; fitness: number };
+const fitColor = (f: number) => f >= 75 ? 'var(--accent)' : f >= 55 ? 'var(--text-secondary)' : f >= 40 ? '#f2b84b' : 'var(--red)';
 
 type RP = { name: string; label: string; pos: string; bx: number; by: number; x: number; y: number; tx: number; ty: number };
 type Sim = {
@@ -62,7 +64,7 @@ function liveStats(revealed: REvent[], homeClubId: string) {
 
 export default function MatchViewer({
   fixtureId, homeClubId, myClubId, home, away, stats, warnings, reportHref,
-  instantAction, finishAction,
+  instantAction, finishAction, sub, subAction,
 }: {
   fixtureId: string; homeClubId: string; myClubId: string | null;
   home: Team; away: Team;
@@ -71,6 +73,8 @@ export default function MatchViewer({
   reportHref?: string;
   instantAction?: (fd: FormData) => void | Promise<void>; // «Сразу к результату» / «Показать итог»
   finishAction?: (fd: FormData) => void | Promise<void>;  // «К отчёту» на FULL_TIME
+  sub?: { subsUsed: number; max: number; starters: SubP[]; bench: SubP[] }; // данные для замен
+  subAction?: (fd: FormData) => Promise<{ ok: boolean; error?: string; subsUsed?: number }>;
 }) {
   const [phase, setPhase] = useState<Phase>('PRE');
   const [halfDur, setHalfDur] = useState(60); // сек на тайм (≈2 мин на матч)
@@ -88,6 +92,15 @@ export default function MatchViewer({
   const stoppageElapsed = useRef(0);
   const revealedRef = useRef<REvent[]>([]);
   revealedRef.current = revealed;
+  // Ручные замены
+  const [subOpen, setSubOpen] = useState(false);
+  const [subField, setSubField] = useState<SubP[]>(sub?.starters ?? []);
+  const [subBench, setSubBench] = useState<SubP[]>(sub?.bench ?? []);
+  const [subsUsed, setSubsUsed] = useState(sub?.subsUsed ?? 0);
+  const [selOut, setSelOut] = useState<string | null>(null);
+  const [selIn, setSelIn] = useState<string | null>(null);
+  const [subErr, setSubErr] = useState<string | null>(null);
+  const [subPending, setSubPending] = useState(false);
 
   const sim = useRef<Sim | null>(null);
   const simMinute = useRef(0);
@@ -141,6 +154,25 @@ export default function MatchViewer({
     setPhase('FIRST'); setPlaying(true);
   }
   function resumeSecond() { stoppageTarget.current = 0; stoppageElapsed.current = 0; setStoppageMin(0); placeSides('SECOND'); setPhase('SECOND'); setPlaying(true); }
+
+  function openSubs() { setPlaying(false); playingRef.current = false; setSubErr(null); setSubOpen(true); }
+  async function confirmSub() {
+    if (!selOut || !selIn || !subAction) return;
+    setSubPending(true); setSubErr(null);
+    const fd = new FormData();
+    fd.set('fixtureId', fixtureId); fd.set('outId', selOut); fd.set('inId', selIn);
+    fd.set('minute', String(Math.max(1, Math.floor(simMinute.current) || 1)));
+    const res = await subAction(fd);
+    setSubPending(false);
+    if (!res.ok) { setSubErr(res.error ?? 'Не удалось сделать замену.'); return; }
+    const outP = subField.find((p) => p.id === selOut)!; const inP = subBench.find((p) => p.id === selIn)!;
+    setSubField((f) => f.map((p) => p.id === selOut ? inP : p));
+    setSubBench((b) => [...b.filter((p) => p.id !== selIn), outP]);
+    setSubsUsed(res.subsUsed ?? subsUsed + 1);
+    setSelOut(null); setSelIn(null); setSubOpen(false);
+    fetchedMin.current = -1; // будущее изменилось — перечитать события
+    fetchEvents(Math.max(0, Math.floor(simMinute.current)));
+  }
 
   // ---- события: подгружаем только до текущей минуты ----
   async function fetchEvents(upTo: number) {
@@ -477,6 +509,10 @@ export default function MatchViewer({
                   className={`px-2 h-7 rounded-[6px] text-xs font-semibold ${speed === s ? 'bg-[var(--accent)] text-[var(--accent-ink)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>{s}x</button>
               ))}
             </div>
+            {sub && subAction && (
+              <button onClick={openSubs} disabled={subsUsed >= sub.max}
+                className="btn btn-secondary btn-sm px-2 whitespace-nowrap"><ArrowLeftRight size={14} /> Замены {subsUsed}/{sub.max}</button>
+            )}
             {instantAction && (
               <form action={instantAction}>
                 <input type="hidden" name="fixtureId" value={fixtureId} />
@@ -598,6 +634,61 @@ export default function MatchViewer({
               <Link href="/dashboard/match" className="btn btn-primary flex-1 justify-center">Сыграть ещё <ChevronRight size={16} /></Link>
             </>
           )}
+        </div>
+      )}
+
+      {/* Панель ручных замен */}
+      {subOpen && sub && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setSubOpen(false)}>
+          <div className="w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] p-5 max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="flex items-center gap-2"><ArrowLeftRight size={16} className="text-[var(--accent)]" /> Замена</h3>
+              <span className="eyebrow">{subsUsed}/{sub.max}</span>
+            </div>
+
+            <div className="eyebrow mb-1.5">Основа — кого убрать</div>
+            <div className="grid grid-cols-2 gap-1.5 mb-3">
+              {subField.map((p) => (
+                <button key={p.id} onClick={() => setSelOut(selOut === p.id ? null : p.id)}
+                  className={`flex items-center gap-2 rounded-[var(--radius-sm)] border px-2.5 py-1.5 text-left text-sm ${selOut === p.id ? 'border-[var(--accent-border)]' : 'border-[var(--border)] hover:bg-[var(--surface-hover)]'}`}
+                  style={selOut === p.id ? { background: 'var(--accent-soft)' } : undefined}>
+                  <span className="eyebrow text-[10px] w-8">{p.pos}</span>
+                  <span className="flex-1 truncate">{p.name}</span>
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: fitColor(p.fitness) }} />
+                  <span className="tabular text-[11px]" style={{ color: fitColor(p.fitness) }}>{Math.round(p.fitness)}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="eyebrow mb-1.5">Запас — кого выпустить</div>
+            <div className="grid grid-cols-2 gap-1.5 mb-4">
+              {subBench.length === 0 ? <p className="text-xs text-[var(--text-muted)] col-span-2">Нет доступных запасных.</p> : subBench.map((p) => (
+                <button key={p.id} onClick={() => setSelIn(selIn === p.id ? null : p.id)}
+                  className={`flex items-center gap-2 rounded-[var(--radius-sm)] border px-2.5 py-1.5 text-left text-sm ${selIn === p.id ? 'border-[var(--accent-border)]' : 'border-[var(--border)] hover:bg-[var(--surface-hover)]'}`}
+                  style={selIn === p.id ? { background: 'var(--accent-soft)' } : undefined}>
+                  <span className="eyebrow text-[10px] w-8">{p.pos}</span>
+                  <span className="flex-1 truncate">{p.name}</span>
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: fitColor(p.fitness) }} />
+                  <span className="tabular text-[11px]" style={{ color: fitColor(p.fitness) }}>{Math.round(p.fitness)}</span>
+                </button>
+              ))}
+            </div>
+
+            {selOut && selIn && (
+              <div className="flex items-center justify-center gap-2 text-sm mb-3">
+                <span>{subField.find((p) => p.id === selOut)?.name}</span>
+                <ArrowLeftRight size={15} className="text-[var(--accent)]" />
+                <span>{subBench.find((p) => p.id === selIn)?.name}</span>
+              </div>
+            )}
+            {subErr && <div className="text-sm text-[var(--red)] mb-2">{subErr}</div>}
+            <div className="flex gap-2">
+              <button onClick={() => setSubOpen(false)} className="btn btn-secondary flex-1 justify-center">Закрыть</button>
+              <button onClick={confirmSub} disabled={!selOut || !selIn || subPending || subsUsed >= sub.max} className="btn btn-primary flex-1 justify-center">
+                {subPending ? 'Замена…' : 'Подтвердить'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
