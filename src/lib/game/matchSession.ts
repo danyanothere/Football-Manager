@@ -52,6 +52,8 @@ export async function createSession(admin: Admin, fixtureId: string): Promise<Li
     fixture_id: fixtureId, status: 'LIVE', minute: 0, period: 'FIRST', engine_state: st, engine_version: 1,
     started_at: new Date().toISOString(), last_advanced_at: new Date().toISOString(), updated_at: new Date().toISOString(),
   }, { onConflict: 'fixture_id' });
+  // Матч идёт: скрытый результат (для гейта/отчёта consistency)
+  await admin.from('fixtures').update({ lifecycle: LC.HIDDEN, status: 'live' }).eq('id', fixtureId);
   return snapshot(st, 'LIVE');
 }
 

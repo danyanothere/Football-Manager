@@ -8,6 +8,7 @@ import { ensureSeason, createBotClub, generateSchedule } from '@/lib/game/league
 import { ensureAutoSubmission, submitHumanLineup } from '@/lib/game/submissions';
 import { resolveFixture, recordView, ensureSimulated, tryPublish } from '@/lib/game/orchestrator';
 import { applyLiveSub } from '@/lib/game/runMatch';
+import { createSession, advanceSession, commandSub, finalizeSession, type LiveSnapshot } from '@/lib/game/matchSession';
 import { applyTransaction } from '@/lib/game/finance';
 import { SEASON_SPONSOR_REWARD } from '@/lib/game/economy';
 import { LC } from '@/lib/game/lifecycle';
@@ -48,14 +49,43 @@ async function assertParticipant(admin: ReturnType<typeof createAdminClient>, fi
   if (!fx || (fx.home_club_id !== clubId && fx.away_club_id !== clubId)) redirect('/dashboard/match');
 }
 
-// «Смотреть матч»: рассчитываем (если ещё нет) и открываем live-вьюер.
+// «Смотреть матч»: создаём/возобновляем authoritative live-сессию и открываем вьюер.
 export async function watchMatch(formData: FormData) {
   const fixtureId = String(formData.get('fixtureId') ?? '');
   const { clubId } = await requireClub();
   const admin = createAdminClient();
   await assertParticipant(admin, fixtureId, clubId);
-  await ensureSimulated(admin, fixtureId);
+  const snap = await createSession(admin, fixtureId);
+  if (!snap) { await ensureSimulated(admin, fixtureId); } // фолбэк, если сессию не собрать
   redirect(`/dashboard/match/${fixtureId}/live`);
+}
+
+// LIVE: продвинуть сессию до целевой минуты (authoritative). Возвращает снимок.
+export async function liveAdvance(fixtureId: string, target: number): Promise<LiveSnapshot | null> {
+  const { clubId } = await requireClub();
+  const admin = createAdminClient();
+  await assertParticipant(admin, fixtureId, clubId);
+  return advanceSession(admin, fixtureId, target);
+}
+
+// LIVE: команда замены (только своей команды).
+export async function liveCommand(fixtureId: string, outId: string, inId: string): Promise<{ ok: boolean; error?: string }> {
+  const { clubId } = await requireClub();
+  const admin = createAdminClient();
+  await assertParticipant(admin, fixtureId, clubId);
+  return commandSub(admin, fixtureId, clubId, outId, inId);
+}
+
+// LIVE: финализация (ровно раз) → отчёт.
+export async function liveFinalize(fixtureId: string): Promise<{ ok: boolean }> {
+  const { user, clubId } = await requireClub();
+  const admin = createAdminClient();
+  await assertParticipant(admin, fixtureId, clubId);
+  await finalizeSession(admin, fixtureId);
+  await recordView(admin, fixtureId, user.id, 'complete');
+  await tryPublish(admin, fixtureId);
+  revalidatePath('/dashboard/match'); revalidatePath('/dashboard');
+  return { ok: true };
 }
 
 // «Получить результат сразу» / «Показать итог»: рассчитать, отметить просмотр,
@@ -65,12 +95,14 @@ export async function instantResult(formData: FormData) {
   const { user, clubId } = await requireClub();
   const admin = createAdminClient();
   await assertParticipant(admin, fixtureId, clubId);
-  await ensureSimulated(admin, fixtureId);
+  // Если уже идёт live-сессия — доигрываем её тем же движком (с учётом замен);
+  // иначе обычный precompute.
+  const finalized = await finalizeSession(admin, fixtureId);
+  if (!finalized) await ensureSimulated(admin, fixtureId);
   await recordView(admin, fixtureId, user.id, 'skip');
-  await tryPublish(admin, fixtureId); // best-effort (bot/оба готовы → published)
+  await tryPublish(admin, fixtureId);
   revalidatePath('/dashboard/match'); revalidatePath('/dashboard');
-  // ВСЕГДА в отчёт: он рендерится по сохранённой симуляции (результат неизменяем),
-  // даже если глобальная публикация ждёт второго человека.
+  // ВСЕГДА в отчёт: он рендерится по сохранённой симуляции (результат неизменяем).
   redirect(`/dashboard/match/${fixtureId}/report`);
 }
 
