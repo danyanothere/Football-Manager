@@ -7,6 +7,14 @@ export const SLOT_TO_POS: Record<string, PositionType> = {
   LW: 'FWD', RW: 'FWD', LST: 'FWD', ST: 'FWD', RST: 'FWD', CF: 'FWD',
 };
 
+// Валидные коды enum slot_code (для страховки при сохранении)
+export const VALID_SLOTS = new Set(Object.keys(SLOT_TO_POS));
+// Привести код слота к валидному enum (на случай «чужих» схем): по группе.
+export function coerceSlot(slot: string, group: PositionType): string {
+  if (VALID_SLOTS.has(slot)) return slot;
+  return group === 'GK' ? 'GK' : group === 'DEF' ? 'CB' : group === 'FWD' ? 'ST' : 'CM';
+}
+
 // Игрок не на своей позиции? (вратарь на GK и наоборот считаем корректным исключением)
 export function isOutOfPosition(slot: string | null, natural: PositionType): boolean {
   if (!slot) return false;

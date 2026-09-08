@@ -18,6 +18,7 @@ type PitchPlayer = {
   gk?: boolean;     // индикатор вратаря
   warn?: boolean;   // не на своей позиции — предупреждающее кольцо
   danger?: boolean; // грубая ошибка (напр. не вратарь на GK)
+  ovr?: number;     // рейтинг (бейдж на маркере)
   onClick?: (id: string) => void;
 };
 
@@ -159,6 +160,13 @@ export default function Pitch({
                   style={{ paintOrder: 'stroke', stroke: '#04140c', strokeWidth: 4, transition: animate ? 'x 0.6s ease, y 0.6s ease' : undefined }}>
                   {p.name}
                 </text>
+              )}
+              {/* Бейдж рейтинга (OVR) в углу маркера */}
+              {p.ovr != null && (
+                <g style={{ transition: animate ? 'transform 0.6s ease' : undefined }}>
+                  <circle cx={cx + 18} cy={cy - 16} r="10.5" fill="#0b1712" stroke={p.color} strokeWidth="1.5" />
+                  <text x={cx + 18} y={cy - 12} fill="#f2f6f3" fontSize="11.5" fontWeight="800">{p.ovr}</text>
+                </g>
               )}
             </g>
           );

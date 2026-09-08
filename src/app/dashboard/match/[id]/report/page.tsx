@@ -53,7 +53,7 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
     ['Владение, %', 'possession'], ['Удары', 'shots'], ['В створ', 'onTarget'],
     ['Угловые', 'corners'], ['Офсайды', 'offsides'], ['Фолы', 'fouls'], ['Жёлтые', 'yellow'], ['Красные', 'red'],
   ];
-  const topRatings = Object.entries(ratings).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const topRatings = Object.entries(ratings).sort((a, b) => b[1] - a[1]); // все игроки с оценкой
 
   const H = 'text-lg font-bold mt-8 mb-3';
 

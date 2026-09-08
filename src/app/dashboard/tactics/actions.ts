@@ -3,6 +3,8 @@
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { coerceSlot } from '@/lib/game/positions';
+import type { PositionType } from '@/lib/game/types';
 
 // Объединённое сохранение: состав (основа+запас+слоты) + тактика — за один вызов.
 export async function saveTeam(formData: FormData): Promise<{ ok?: boolean; error?: string }> {
@@ -50,7 +52,10 @@ export async function saveTeam(formData: FormData): Promise<{ ok?: boolean; erro
 
   // Пересобираем расстановку и тактику. (delete+insert; порядок важен.)
   const rows: { club_id: string; player_id: string; slot: string | null; is_starter: boolean; order_no: number }[] = [];
-  for (const [slot, pid] of Object.entries(assignment)) rows.push({ club_id: club.id, player_id: pid, slot, is_starter: true, order_no: 0 });
+  for (const [slot, pid] of Object.entries(assignment)) {
+    const grp = (byId.get(pid)?.position ?? 'MID') as PositionType;
+    rows.push({ club_id: club.id, player_id: pid, slot: coerceSlot(slot, grp), is_starter: true, order_no: 0 });
+  }
   benchClean.forEach((pid, i) => rows.push({ club_id: club.id, player_id: pid, slot: null, is_starter: false, order_no: i }));
 
   const del = await admin.from('lineup_slots').delete().eq('club_id', club.id);

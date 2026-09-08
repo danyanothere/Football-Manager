@@ -29,7 +29,7 @@ export default async function MarketPage({ searchParams }: { searchParams: Promi
     .filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true)))
     .map((p) => {
       const pl = p as Player;
-      return { id: pl.id, name: `${pl.first_name} ${pl.last_name}`, age: pl.age, position: pl.position, detail: pl.primary_position ?? pl.position, ovr: overall(pl), price: Number(pl.market_value) };
+      return { id: pl.id, name: `${pl.first_name} ${pl.last_name}`, age: pl.age, position: pl.position, detail: pl.primary_position ?? pl.position, ovr: overall(pl), price: Number(pl.market_value), full: pl };
     });
 
   const order = { GK: 0, DEF: 1, MID: 2, FWD: 3 } as const;

@@ -114,7 +114,7 @@ export default function TeamSetup({
       id: s.slot, x: custom?.x ?? s.x, y: custom?.y ?? s.y,
       // В кружке — ДЕТАЛЬНАЯ позиция игрока (LB/CB/CM…), под кружком — фамилия
       label: p?.position ?? '—', name: p?.name ?? '', color: clubPrimary, textColor: clubSecondary,
-      gk: isGkSlot, warn, danger, glow: sel?.type === 'slot' && sel.slot === s.slot,
+      ovr: p?.ovr, gk: isGkSlot, warn, danger, glow: sel?.type === 'slot' && sel.slot === s.slot,
       onClick: () => clickSlot(s.slot),
     };
   });

@@ -4,16 +4,18 @@ import { useMemo, useState } from 'react';
 import { Search, ArrowUpDown } from 'lucide-react';
 import { buyPlayer } from '@/app/dashboard/market/actions';
 import { PlayerIdentity, PositionBadge, Rating, MoneyValue } from './ui';
+import PlayerProfileModal from './PlayerProfileModal';
 import { POSITION_GROUPS } from '@/lib/game/positions';
-import type { PositionType } from '@/lib/game/types';
+import type { PositionType, Player } from '@/lib/game/types';
 
-export type MarketRow = { id: string; name: string; age: number; position: PositionType; detail: string; ovr: number; price: number };
+export type MarketRow = { id: string; name: string; age: number; position: PositionType; detail: string; ovr: number; price: number; full: Player };
 
 type Sort = 'price_desc' | 'price_asc' | 'ovr_desc' | 'ovr_asc' | 'age_asc';
 
 export default function MarketBrowser({ agents, budget }: { agents: MarketRow[]; budget: number }) {
   const [q, setQ] = useState('');
   const [pos, setPos] = useState<string>('ALL');
+  const [selected, setSelected] = useState<Player | null>(null);
   const [maxPrice, setMaxPrice] = useState<number | ''>('');
   const [minOvr, setMinOvr] = useState<number | ''>('');
   const [affordable, setAffordable] = useState(false);
@@ -94,13 +96,14 @@ export default function MarketBrowser({ agents, budget }: { agents: MarketRow[];
               {rows.map((p) => {
                 const afford = p.price <= budget;
                 return (
-                  <tr key={p.id} className="data-row border-b border-[var(--border)]">
+                  <tr key={p.id} onClick={() => setSelected(p.full)}
+                    className="data-row border-b border-[var(--border)] cursor-pointer">
                     <td className="py-2.5 pl-2 pr-3"><PlayerIdentity name={p.name} position={p.position} sub={`${p.age} лет`} /></td>
                     <td className="py-2.5 px-3"><PositionBadge position={p.detail} /></td>
                     <td className="py-2.5 px-3 text-center tabular text-[var(--text-secondary)]">{p.age}</td>
                     <td className="py-2.5 px-3"><div className="flex justify-center"><Rating value={p.ovr} size="sm" /></div></td>
                     <td className="py-2.5 px-3 text-right tabular">{<MoneyValue value={p.price} />}</td>
-                    <td className="py-2.5 px-3 text-right pr-2">
+                    <td className="py-2.5 px-3 text-right pr-2" onClick={(e) => e.stopPropagation()}>
                       {afford ? (
                         <form action={buyPlayer}>
                           <input type="hidden" name="player_id" value={p.id} />
@@ -117,6 +120,8 @@ export default function MarketBrowser({ agents, budget }: { agents: MarketRow[];
           </table>
         </div>
       )}
+
+      {selected && <PlayerProfileModal player={selected} stats={null} onClose={() => setSelected(null)} />}
     </div>
   );
 }
