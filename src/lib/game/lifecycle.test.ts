@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getClubControllerType } from './controller.ts';
-import { matchReadiness, shouldPublish, roundComplete, LC, type Side } from './lifecycle.ts';
+import { matchReadiness, shouldPublish, roundComplete, reportAccess, LC, type Side } from './lifecycle.ts';
 
 const H = (submitted: boolean): Side => ({ controller: 'HUMAN', submitted });
 const B: Side = { controller: 'BOT', submitted: false };
@@ -51,6 +51,18 @@ test('Публикация: нет людей → сразу; иначе по п
   assert.equal(shouldPublish([{ done: true }, { done: true }], 0, null), true);
   assert.equal(shouldPublish([{ done: true }, { done: false }], 100, 200), false);
   assert.equal(shouldPublish([{ done: true }, { done: false }], 300, 200), true); // дедлайн
+});
+
+test('Доступ к отчёту: досмотревший НИКОГДА не попадает на гейт', () => {
+  // Опубликован — отчёт всем
+  assert.equal(reportAccess(true, false, false), 'report');
+  assert.equal(reportAccess(true, true, true), 'report');
+  // Не опубликован: участник досмотрел → отчёт (главный фикс бага)
+  assert.equal(reportAccess(false, true, true), 'report');
+  // Участник ещё не смотрел → гейт
+  assert.equal(reportAccess(false, true, false), 'gate');
+  // Не участник, не опубликован → в матч-центр
+  assert.equal(reportAccess(false, false, false), 'deny');
 });
 
 test('Тур завершён только когда все фикстуры терминальны', () => {

@@ -1,8 +1,10 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { ClubBadge } from '@/components/ui';
 import PlayerAvatar from '@/components/PlayerAvatar';
+import { reportAccess } from '@/lib/game/lifecycle';
 import { Goal, Square, HeartPulse, ArrowLeftRight, Flag, CornerUpRight, ShieldAlert, Target, Star, Play, type LucideIcon } from 'lucide-react';
 
 type ClubMeta = { id: string; name: string; short_name: string; primary_color: string; secondary_color: string };
@@ -28,13 +30,38 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
     .select('id, round, kind, lifecycle, home_club_id, away_club_id, home_score, away_score, snapshot, created_at, home:home_club_id(id, name, short_name, primary_color, secondary_color), away:away_club_id(id, name, short_name, primary_color, secondary_color)')
     .eq('id', id).maybeSingle();
   if (!fx) redirect('/dashboard');
-  if (fx.lifecycle !== 'published') redirect(`/dashboard/match/${id}`); // ещё не отчёт
+
+  const { data: myClub } = await supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle();
+  const isParticipant = !!myClub && (fx.home_club_id === myClub.id || fx.away_club_id === myClub.id);
+  const published = fx.lifecycle === 'published';
+  const admin = createAdminClient();
+
+  // Источник результата: опубликованный снимок (всем) ИЛИ приватная симуляция
+  // (участнику, который уже досмотрел/пропустил — результат неизменяем).
+  type Snap = { stats?: { home: Stats; away: Stats }; lineups?: { home: { players: RP[] }; away: { players: RP[] } }; ratings?: Record<string, number> };
+  let homeScore: number, awayScore: number, snap: Snap | null;
+  if (published) {
+    homeScore = fx.home_score; awayScore = fx.away_score;
+    snap = fx.snapshot as Snap | null;
+  } else {
+    const { data: vs } = isParticipant ? await admin.from('match_view_states')
+      .select('completed_at, skipped_at').eq('fixture_id', id).eq('user_id', user.id).maybeSingle() : { data: null };
+    const viewed = !!(vs?.completed_at || vs?.skipped_at);
+    const access = reportAccess(published, isParticipant, viewed);
+    if (access === 'deny') redirect('/dashboard/match');
+    if (access === 'gate') redirect(`/dashboard/match/${id}`);
+    const { data: sim } = await admin.from('fixture_simulations')
+      .select('home_score, away_score, stats, lineups, ratings').eq('fixture_id', id).maybeSingle();
+    if (!sim) redirect(`/dashboard/match/${id}`);
+    homeScore = sim.home_score; awayScore = sim.away_score;
+    snap = { stats: sim.stats as Snap['stats'], lineups: sim.lineups as Snap['lineups'], ratings: sim.ratings as Snap['ratings'] };
+  }
 
   const home = fx.home as unknown as ClubMeta, away = fx.away as unknown as ClubMeta;
-  const snap = fx.snapshot as { stats?: { home: Stats; away: Stats }; lineups?: { home: { players: RP[] }; away: { players: RP[] } }; ratings?: Record<string, number> } | null;
+  const meIsHome = myClub?.id === fx.home_club_id, meIsAway = myClub?.id === fx.away_club_id;
   const stats = snap?.stats; const ratings = snap?.ratings ?? {};
 
-  const { data: eventsRaw } = await supabase.from('match_events')
+  const { data: eventsRaw } = await admin.from('match_events')
     .select('minute, type, club_id, player_id, detail').eq('fixture_id', id).order('minute', { ascending: true });
   const events = (eventsRaw ?? []) as Ev[];
 
@@ -69,14 +96,16 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
           <span className="text-xs text-[var(--text-muted)]">{new Date(fx.created_at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}</span>
         </div>
         <div className="px-8 py-8 grid grid-cols-[1fr_auto_1fr] items-center gap-6">
-          <div className="flex flex-col items-center gap-2 text-center">
+          <div className="flex flex-col items-center gap-1.5 text-center">
+            <span className="eyebrow text-[10px]">Дома</span>
             <ClubBadge short={home.short_name} primary={home.primary_color} secondary={home.secondary_color} size={56} />
-            <div className="font-semibold text-sm">{home.name}</div>
+            <div className="font-semibold text-sm">{home.name}{meIsHome && <span className="ml-1.5 text-[10px] font-bold text-[var(--accent)]">ВЫ</span>}</div>
           </div>
-          <div className="stat-num text-4xl tabular">{fx.home_score} : {fx.away_score}</div>
-          <div className="flex flex-col items-center gap-2 text-center">
+          <div className="stat-num text-4xl tabular">{homeScore} : {awayScore}</div>
+          <div className="flex flex-col items-center gap-1.5 text-center">
+            <span className="eyebrow text-[10px]">Гости</span>
             <ClubBadge short={away.short_name} primary={away.primary_color} secondary={away.secondary_color} size={56} />
-            <div className="font-semibold text-sm">{away.name}</div>
+            <div className="font-semibold text-sm">{away.name}{meIsAway && <span className="ml-1.5 text-[10px] font-bold text-[var(--accent)]">ВЫ</span>}</div>
           </div>
         </div>
       </div>

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Play, Pause, ChevronRight, Goal, Square, HeartPulse, ArrowLeftRight, Flag, CornerUpRight, ShieldAlert, Target, type LucideIcon } from 'lucide-react';
+import { Play, Pause, ChevronRight, Goal, Square, HeartPulse, ArrowLeftRight, Flag, CornerUpRight, ShieldAlert, Target, Clock, type LucideIcon } from 'lucide-react';
 import Pitch from './Pitch';
 import { ClubBadge } from './ui';
 import { MATCH_WIN_REWARD, MATCH_DRAW_REWARD, MATCH_LOSS_REWARD } from '@/lib/game/economy';
@@ -40,6 +40,7 @@ const EVENT_META: Record<string, { Icon: LucideIcon; color: string; fill?: boole
   offside: { Icon: Flag, color: 'var(--text-secondary)' },
   foul: { Icon: ShieldAlert, color: 'var(--text-muted)' },
   corner: { Icon: CornerUpRight, color: 'var(--text-secondary)' },
+  stoppage: { Icon: Clock, color: 'var(--text-muted)' },
 };
 
 // Живая статистика из УЖЕ открытых событий (без спойлера будущего)
@@ -80,6 +81,13 @@ export default function MatchViewer({
   const [shownGoals, setShownGoals] = useState<Set<string>>(new Set());
   const scheduledGoals = useRef<Set<string>>(new Set());
   const [, setFrame] = useState(0);
+  // Компенсированное время (stoppage): +N к 45'/90'
+  const [stoppageMin, setStoppageMin] = useState(0);
+  const [stoppageNotes, setStoppageNotes] = useState<{ minute: number; text: string }[]>([]);
+  const stoppageTarget = useRef(0);
+  const stoppageElapsed = useRef(0);
+  const revealedRef = useRef<REvent[]>([]);
+  revealedRef.current = revealed;
 
   const sim = useRef<Sim | null>(null);
   const simMinute = useRef(0);
@@ -129,9 +137,10 @@ export default function MatchViewer({
     placeSides('FIRST');
     simMinute.current = 0; fetchedMin.current = -1; setRevealed([]); setMinute(0);
     setShownGoals(new Set()); scheduledGoals.current = new Set();
+    stoppageTarget.current = 0; stoppageElapsed.current = 0; setStoppageMin(0); setStoppageNotes([]);
     setPhase('FIRST'); setPlaying(true);
   }
-  function resumeSecond() { placeSides('SECOND'); setPhase('SECOND'); setPlaying(true); }
+  function resumeSecond() { stoppageTarget.current = 0; stoppageElapsed.current = 0; setStoppageMin(0); placeSides('SECOND'); setPhase('SECOND'); setPlaying(true); }
 
   // ---- события: подгружаем только до текущей минуты ----
   async function fetchEvents(upTo: number) {
@@ -143,21 +152,47 @@ export default function MatchViewer({
     } catch { /* ignore */ } finally { fetching.current = false; }
   }
 
+  // Компенсированное время тайма — детерминированно по событиям + fixtureId (replay совпадает)
+  function computeAdded(half: 1 | 2): number {
+    const ev = revealedRef.current.filter((e) => (half === 1 ? e.minute <= 45 : e.minute > 45));
+    const inj = ev.filter((e) => e.type === 'injury').length;
+    const subs = ev.filter((e) => e.type === 'substitution').length;
+    const goals = ev.filter((e) => e.type === 'goal').length;
+    const cards = ev.filter((e) => e.type === 'yellow_card' || e.type === 'red_card').length;
+    let h = 0; const key = fixtureId + half; for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
+    const base = 1 + (Math.abs(h) % 2); // 1..2
+    const n = Math.round(base + inj + subs * 0.4 + goals * 0.3 + cards * 0.2);
+    return Math.max(1, Math.min(half === 1 ? 5 : 7, n));
+  }
+
   // ---- ЧАСЫ симуляции (отдельно от рендера) ----
   useEffect(() => {
     if (phase !== 'FIRST' && phase !== 'SECOND') return;
     const stepMs = 100;
+    const capHalf = phase === 'FIRST' ? 45 : 90;
     const t = setInterval(() => {
       if (!playingRef.current) return;
       const gpm = 45 / halfDur; // игровых минут в реальную секунду
-      simMinute.current += gpm * speed * (stepMs / 1000);
-      const capHalf = phase === 'FIRST' ? 45 : 90;
+      const inc = gpm * speed * (stepMs / 1000);
+
       if (simMinute.current >= capHalf) {
-        simMinute.current = capHalf; setMinute(capHalf);
-        fetchEvents(capHalf); setPlaying(false);
-        setPhase(phase === 'FIRST' ? 'HALF' : 'FULL');
+        // компенсированное время
+        if (stoppageTarget.current === 0) {
+          const n = computeAdded(phase === 'FIRST' ? 1 : 2);
+          stoppageTarget.current = n; stoppageElapsed.current = 0;
+          setMinute(capHalf); fetchEvents(capHalf);
+          setStoppageNotes((prev) => prev.some((x) => x.minute === capHalf) ? prev : [...prev, { minute: capHalf, text: `Арбитр добавил ${n} мин` }]);
+        }
+        stoppageElapsed.current += inc;
+        setStoppageMin(Math.min(stoppageTarget.current, Math.floor(stoppageElapsed.current) + 1));
+        if (stoppageElapsed.current >= stoppageTarget.current) {
+          stoppageTarget.current = 0; stoppageElapsed.current = 0; setStoppageMin(0);
+          setPlaying(false); setPhase(phase === 'FIRST' ? 'HALF' : 'FULL');
+        }
         return;
       }
+
+      simMinute.current += inc;
       const m = Math.floor(simMinute.current);
       setMinute(m);
       if (m > fetchedMin.current) { fetchedMin.current = m; fetchEvents(m); }
@@ -342,7 +377,11 @@ export default function MatchViewer({
   const pitchPlayers = buildPitchPlayers();
   const ball = sim.current?.ball;
   const FEED_TYPES = ['goal', 'yellow_card', 'red_card', 'injury', 'substitution', 'offside', 'foul', 'corner'];
-  const feedChrono = revealed.filter((e) => FEED_TYPES.includes(e.type)); // хронологически, новое снизу
+  const feedItems: { id: string; minute: number; type: string; text: string }[] = [
+    ...revealed.filter((e) => FEED_TYPES.includes(e.type)).map((e) => ({ id: e.id, minute: e.minute, type: e.type, text: e.text })),
+    ...stoppageNotes.map((n) => ({ id: 'st' + n.minute, minute: n.minute, type: 'stoppage', text: n.text })),
+  ].sort((a, b) => a.minute - b.minute); // хронологически, новое снизу
+  const clockLabel = stoppageMin > 0 ? `${phase === 'FIRST' ? 45 : 90}+${stoppageMin}` : `${minute}`;
 
   // ---- PRE-MATCH ----
   if (phase === 'PRE') {
@@ -421,7 +460,7 @@ export default function MatchViewer({
         </div>
         <div className="text-center px-1 shrink-0">
           <div className="score-num text-2xl leading-none">{hs} : {as}</div>
-          <div className="text-[11px] text-[var(--accent)] tabular mt-0.5">{minute}&apos; · {phaseLabel}</div>
+          <div className="text-[11px] text-[var(--accent)] tabular mt-0.5">{clockLabel}&apos; · {phaseLabel}</div>
         </div>
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <ClubBadge short={away.short} primary={away.color} secondary={away.textColor} size={30} />
@@ -483,13 +522,13 @@ export default function MatchViewer({
         <div className="relative rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] flex flex-col lg:h-auto min-h-[240px]">
           <div className="px-4 py-2.5 border-b border-[var(--border)] flex items-center justify-between shrink-0">
             <span className="eyebrow">Ход матча</span>
-            <span className="text-[11px] text-[var(--text-muted)] tabular">{minute}&apos;</span>
+            <span className="text-[11px] text-[var(--text-muted)] tabular">{clockLabel}&apos;</span>
           </div>
           <div ref={feedRef} onScroll={onFeedScroll}
             className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5">
-            {feedChrono.length === 0 ? (
+            {feedItems.length === 0 ? (
               <p className="text-sm text-[var(--text-muted)] py-3 px-1">{live ? 'Идёт матч…' : 'Событий пока нет.'}</p>
-            ) : feedChrono.map((e) => {
+            ) : feedItems.map((e) => {
               const meta = EVENT_META[e.type] ?? { Icon: Target, color: 'var(--text-muted)' };
               const Icon = meta.Icon;
               return (

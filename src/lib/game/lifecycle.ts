@@ -60,3 +60,14 @@ export function shouldPublish(
 export function roundComplete(fixtures: { lifecycle: string }[]): boolean {
   return fixtures.length > 0 && fixtures.every((f) => isTerminal(f.lifecycle));
 }
+
+// Доступ к отчёту о матче:
+//  'report' — показать отчёт (результат неизменяем);
+//  'gate'   — участник ещё не смотрел → на экран «Матч готов»;
+//  'deny'   — не участник и матч не опубликован → в матч-центр.
+// Гарантирует: досмотревший матч НИКОГДА не попадает обратно на гейт.
+export function reportAccess(published: boolean, isParticipant: boolean, viewed: boolean): 'report' | 'gate' | 'deny' {
+  if (published) return 'report';
+  if (!isParticipant) return 'deny';
+  return viewed ? 'report' : 'gate';
+}

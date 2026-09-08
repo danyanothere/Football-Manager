@@ -66,15 +66,14 @@ export async function instantResult(formData: FormData) {
   await assertParticipant(admin, fixtureId, clubId);
   await ensureSimulated(admin, fixtureId);
   await recordView(admin, fixtureId, user.id, 'skip');
-  // Матч с ботом или все люди готовы → публикуется сразу (tryPublish решает).
-  const published = await tryPublish(admin, fixtureId);
+  await tryPublish(admin, fixtureId); // best-effort (bot/оба готовы → published)
   revalidatePath('/dashboard/match'); revalidatePath('/dashboard');
-  if (published) redirect(`/dashboard/match/${fixtureId}/report`);
-  // HvH: соперник ещё не готов — результат появится, когда оба закончат
-  redirect(`/dashboard/match/${fixtureId}`);
+  // ВСЕГДА в отчёт: он рендерится по сохранённой симуляции (результат неизменяем),
+  // даже если глобальная публикация ждёт второго человека.
+  redirect(`/dashboard/match/${fixtureId}/report`);
 }
 
-// «Досмотрел» на FULL_TIME: отметить просмотр и открыть отчёт.
+// «Отчёт о матче» на FULL_TIME: отметить просмотр и ВСЕГДА открыть отчёт.
 export async function finishWatch(formData: FormData) {
   const fixtureId = String(formData.get('fixtureId') ?? '');
   const { user, clubId } = await requireClub();
@@ -82,10 +81,9 @@ export async function finishWatch(formData: FormData) {
   await assertParticipant(admin, fixtureId, clubId);
   await ensureSimulated(admin, fixtureId);
   await recordView(admin, fixtureId, user.id, 'complete');
-  const published = await tryPublish(admin, fixtureId);
+  await tryPublish(admin, fixtureId);
   revalidatePath('/dashboard/match'); revalidatePath('/dashboard');
-  if (published) redirect(`/dashboard/match/${fixtureId}/report`);
-  redirect(`/dashboard/match/${fixtureId}`);
+  redirect(`/dashboard/match/${fixtureId}/report`);
 }
 
 // Новый товарищеский матч против бота: создаём → READY → диспетчер (гейт).

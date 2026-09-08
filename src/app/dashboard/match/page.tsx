@@ -122,35 +122,25 @@ export default async function MatchLobby() {
           <span className="eyebrow">{next ? `Тур ${next.round} · ${isHome ? 'дома' : 'в гостях'}` : 'Товарищеский матч'}</span>
         </div>
         <div className="px-8 py-9 grid grid-cols-[1fr_auto_1fr] items-center gap-6">
-          <div className="flex flex-col items-center gap-3 text-center">
-            <Crest short={club.short_name} primary={club.primary_color} secondary={club.secondary_color} size={64} />
-            <div>
-              <div className="font-semibold">{club.name}</div>
-              <div className="text-xs text-[var(--text-muted)] tabular mt-0.5">{metaLine(homeMeta) || '—'}</div>
-            </div>
-          </div>
-          <div className="text-center">
-            <div className="stat-num text-3xl text-[var(--text-muted)] tracking-widest">VS</div>
-          </div>
-          <div className="flex flex-col items-center gap-3 text-center">
-            {nextOpp ? (
-              <>
-                <Crest short={nextOpp.short_name} primary={nextOpp.primary_color} secondary={nextOpp.secondary_color} size={64} />
-                <div>
-                  <div className="font-semibold">{nextOpp.name}</div>
-                  <div className="text-xs text-[var(--text-muted)] mt-0.5 inline-flex items-center gap-1">
-                    {oppIsBot ? <><Bot size={12} /> BOT</> : <><UserIcon size={12} /> @{oppProfile?.username ?? 'manager'}</>}
-                  </div>
-                  {oppMeta && <div className="text-xs text-[var(--text-muted)] tabular mt-0.5">{metaLine(oppMeta) || '—'}</div>}
-                </div>
-              </>
-            ) : (
-              <>
+          {next ? (
+            <>
+              <SideBlock label="Дома" club={next.home as unknown as SideClub} mine={isHome} meta={metaLine(isHome ? homeMeta : oppMeta!)}
+                bot={!isHome && oppIsBot} username={!isHome ? oppProfile?.username : undefined} />
+              <div className="text-center"><div className="stat-num text-3xl text-[var(--text-muted)] tracking-widest">VS</div></div>
+              <SideBlock label="Гости" club={next.away as unknown as SideClub} mine={!isHome} meta={metaLine(!isHome ? homeMeta : oppMeta!)}
+                bot={isHome && oppIsBot} username={isHome ? oppProfile?.username : undefined} />
+            </>
+          ) : (
+            <>
+              <SideBlock label="Дома" club={club as unknown as SideClub} mine meta={metaLine(homeMeta)} />
+              <div className="text-center"><div className="stat-num text-3xl text-[var(--text-muted)] tracking-widest">VS</div></div>
+              <div className="flex flex-col items-center gap-2 text-center">
+                <span className="eyebrow text-[10px]">Гости</span>
                 <div className="grid place-items-center border border-dashed border-[var(--border-strong)] text-[var(--text-muted)]" style={{ width: 64, height: 64, borderRadius: 18 }}>?</div>
                 <div className="font-semibold text-[var(--text-secondary)]">Случайный соперник</div>
-              </>
-            )}
-          </div>
+              </div>
+            </>
+          )}
         </div>
         {warnings.length > 0 && (
           <div className="mx-8 mb-6 rounded-[var(--radius)] border border-[color:color-mix(in_srgb,#f59e0b_45%,var(--border))] px-4 py-3"
@@ -236,4 +226,25 @@ export default async function MatchLobby() {
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
   return <h3 className="mb-2">{children}</h3>;
+}
+
+type SideClub = { name: string; short_name: string; primary_color: string; secondary_color: string };
+function SideBlock({ label, club, mine, meta, bot, username }: {
+  label: string; club: SideClub; mine?: boolean; meta: string; bot?: boolean; username?: string;
+}) {
+  return (
+    <div className="flex flex-col items-center gap-2 text-center">
+      <span className="eyebrow text-[10px]">{label}</span>
+      <Crest short={club.short_name} primary={club.primary_color} secondary={club.secondary_color} size={64} />
+      <div>
+        <div className="font-semibold">{club.name}{mine && <span className="ml-1.5 text-[11px] font-bold text-[var(--accent)]">ВЫ</span>}</div>
+        {!mine && (bot !== undefined) && (
+          <div className="text-xs text-[var(--text-muted)] mt-0.5 inline-flex items-center gap-1">
+            {bot ? <><Bot size={12} /> BOT</> : <><UserIcon size={12} /> @{username ?? 'manager'}</>}
+          </div>
+        )}
+        <div className="text-xs text-[var(--text-muted)] tabular mt-0.5">{meta || '—'}</div>
+      </div>
+    </div>
+  );
 }
