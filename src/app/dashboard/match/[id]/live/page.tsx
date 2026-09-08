@@ -62,12 +62,11 @@ export default async function LivePage({ params }: { params: Promise<{ id: strin
   let sub: { subsUsed: number; max: number; starters: PP[]; bench: PP[] } | undefined;
   if (!published && isParticipant && myClub) {
     const admin = createAdminClient();
-    const side: 'home' | 'away' = fixture.home_club_id === myClub.id ? 'home' : 'away';
     const [{ data: mySub }, { data: sim }] = await Promise.all([
       admin.from('fixture_submissions').select('starters, bench').eq('fixture_id', id).eq('club_id', myClub.id).maybeSingle(),
       admin.from('fixture_simulations').select('factors').eq('fixture_id', id).maybeSingle(),
     ]);
-    const manual = ((sim?.factors as { manualSubs?: { side: string; outId: string; inId: string }[] })?.manualSubs ?? []).filter((m) => m.side === side);
+    const manual = ((sim?.factors as { manualSubs?: { clubId: string; outId: string; inId: string }[] })?.manualSubs ?? []).filter((m) => m.clubId === myClub.id);
     const outIds = new Set(manual.map((m) => m.outId)), inIds = new Set(manual.map((m) => m.inId));
     const starterIds: string[] = ((mySub?.starters as { player_id: string }[]) ?? []).map((s) => s.player_id);
     const benchIds: string[] = (mySub?.bench as string[]) ?? [];

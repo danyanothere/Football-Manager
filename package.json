@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test --experimental-strip-types \"src/lib/game/**/*.test.ts\""
+    "test": "node --import tsx --test \"src/lib/game/**/*.test.ts\""
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.6",
@@ -25,6 +25,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.3.4",
     "tailwindcss": "^4",
+    "tsx": "^4.23.13",
     "typescript": "^5"
   }
 }

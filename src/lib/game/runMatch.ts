@@ -13,7 +13,15 @@ import {
   MORALE_WIN, MORALE_DRAW, MORALE_LOSS, MORALE_GOAL_BONUS, MORALE_RED_PENALTY, FORM_WEIGHT_NEW,
   FRIENDLY_FITNESS_MULTIPLIER, FRIENDLY_INJURY_MULTIPLIER, MAX_SUBSTITUTIONS,
 } from './config';
-import { simulateMatch, type EngineTeam, type EnginePlayer, type SubRule, type MatchResult, type ManualSub } from './engine';
+import { type EngineTeam, type EnginePlayer, type SubRule, type MatchResult } from './engine';
+import { createMatchState, simulateToEnd, finalizeData, type MatchEngineState } from './liveEngine';
+
+// Замена, запланированная заранее (для precompute/instant): минута + клуб.
+type SchedSub = { minute: number; clubId: string; outId: string; inId: string };
+// Стартовые позиции команды из состояния движка (для снимка расстановки)
+const onFieldStarters = (side: MatchEngineState['home']) => ({
+  starters: side.players.filter((p) => p.onField).map((p) => ({ name: p.name, slot: p.slot, position: p.position })),
+});
 import { applyResult, type StandRow } from './standings';
 import { SLOT_TO_POS, slotCompatibility } from './positions';
 import { LC } from './lifecycle';
@@ -21,7 +29,7 @@ import type { PositionType, TacticStyle } from './types';
 
 type Admin = ReturnType<typeof createAdminClient>;
 
-type Snapshot = {
+export type Snapshot = {
   formation_id: string | null;
   tactics: { style: string; defensive_line: number; tempo: number; aggression: number };
   starters: { player_id: string; slot: string | null }[];
@@ -40,7 +48,7 @@ type PlayerRow = {
 };
 
 // Собрать команду для движка ИЗ SUBMISSION-снимка (а не из живого состава).
-async function buildTeamFromSubmission(admin: Admin, clubId: string, snap: Snapshot): Promise<EngineTeam> {
+export async function buildTeamFromSubmission(admin: Admin, clubId: string, snap: Snapshot): Promise<EngineTeam> {
   const { data: club } = await admin.from('clubs').select('name').eq('id', clubId).single();
   const ids = [...snap.starters.map((s) => s.player_id), ...snap.bench];
   const { data: players } = ids.length
@@ -91,7 +99,7 @@ type FixtureLite = {
   seed: number | null; kind?: string;
 };
 
-async function loadSubmissions(admin: Admin, fixtureId: string) {
+export async function loadSubmissions(admin: Admin, fixtureId: string) {
   const { data } = await admin.from('fixture_submissions')
     .select('club_id, formation_id, tactics, starters, bench, sub_rules').eq('fixture_id', fixtureId);
   return new Map((data ?? []).map((s) => [s.club_id, s as unknown as Snapshot & { club_id: string }]));
@@ -110,31 +118,27 @@ export async function simulateReadyFixture(admin: Admin, fx: FixtureLite): Promi
 
   const home = await buildTeamFromSubmission(admin, fx.home_club_id, homeSnap);
   const away = await buildTeamFromSubmission(admin, fx.away_club_id, awaySnap);
-  const result = simulateMatch(home, away, seed);
+  // ЕДИНЫЙ incremental-движок (тот же, что для live/instant)
+  const st = createMatchState(fx.id, seed, home, away);
+  simulateToEnd(st);
+  const d = finalizeData(st);
 
-  const lineups = await buildLineupSnapshot(admin, fx.home_club_id, fx.away_club_id, home, away);
-  const ratings: Record<string, number> = {};
-  for (const [id, c] of Object.entries(result.contributions)) ratings[id] = Math.round(c.rating * 10) / 10;
-
-  // Приватный результат (только service_role) — ЕДИНСТВЕННЫЙ источник правды.
-  // Вклад игроков кладём в factors, чтобы публикация не пересчитывала движок
-  // (без отдельной миграции — колонка factors уже есть).
+  const lineups = await buildLineupSnapshot(admin, fx.home_club_id, fx.away_club_id, onFieldStarters(st.home), onFieldStarters(st.away));
   await admin.from('fixture_simulations').upsert({
-    fixture_id: fx.id, home_score: result.homeScore, away_score: result.awayScore,
-    seed, stats: result.stats, lineups, ratings,
-    factors: { contributions: result.contributions }, simulated_at: new Date().toISOString(),
+    fixture_id: fx.id, home_score: d.homeScore, away_score: d.awayScore,
+    seed, stats: d.stats, lineups, ratings: d.ratings,
+    factors: { contributions: d.contributions, manualSubs: [] }, simulated_at: new Date().toISOString(),
   }, { onConflict: 'fixture_id' });
 
-  // События (нужны вьюеру через защищённый API; прямое чтение закрыто до публикации)
   await admin.from('match_events').delete().eq('fixture_id', fx.id);
-  await admin.from('match_events').insert(result.events.map((e) => ({
+  await admin.from('match_events').insert(d.events.map((e) => ({
     fixture_id: fx.id, minute: e.minute, type: e.type,
     club_id: e.clubId ?? null, player_id: e.playerId ?? null,
     detail: { ...e.detail, text: e.text },
   })));
 
   await admin.from('fixtures').update({ seed, status: 'live', lifecycle: LC.HIDDEN }).eq('id', fx.id);
-  return result;
+  return d as MatchResult;
 }
 
 // Ручная замена во время LIVE-просмотра: валидация + пере-симуляция остатка по
@@ -153,12 +157,13 @@ export async function applyLiveSub(
   const snap = subs.get(clubId);
   if (!snap) return { ok: false, error: 'Нет состава.' };
 
+  void side;
   const { data: sim } = await admin.from('fixture_simulations').select('seed, factors').eq('fixture_id', fixtureId).maybeSingle();
   const seed = fx.seed ?? sim?.seed ?? 0;
-  const prev = ((sim?.factors as { manualSubs?: ManualSub[] })?.manualSubs ?? []).filter(Boolean);
+  const prev = ((sim?.factors as { manualSubs?: SchedSub[] })?.manualSubs ?? []).filter(Boolean);
 
   // Текущий состав стороны с учётом прежних замен
-  const mineSubs = prev.filter((m) => m.side === side);
+  const mineSubs = prev.filter((m) => m.clubId === clubId);
   if (mineSubs.length >= MAX_SUBSTITUTIONS) return { ok: false, error: `Лимит замен исчерпан (${MAX_SUBSTITUTIONS}).` };
   const outIds = new Set(mineSubs.map((m) => m.outId));
   const inIds = new Set(mineSubs.map((m) => m.inId));
@@ -171,23 +176,23 @@ export async function applyLiveSub(
   if (inPl?.is_injured) return { ok: false, error: 'Игрок травмирован.' };
 
   const m = Math.max(1, Math.min(90, Math.round(minute) || 1));
-  const manualSubs: ManualSub[] = [...prev, { minute: m, side, outId, inId }];
+  const manualSubs: SchedSub[] = [...prev, { minute: m, clubId, outId, inId }];
 
-  // Пере-симуляция с новым списком замен
+  // Пере-симуляция тем же единым движком с новым списком замен (детерминированно)
   const home = await buildTeamFromSubmission(admin, fx.home_club_id, subs.get(fx.home_club_id)!);
   const away = await buildTeamFromSubmission(admin, fx.away_club_id, subs.get(fx.away_club_id)!);
-  const result = simulateMatch(home, away, seed, manualSubs);
+  const st = createMatchState(fixtureId, seed, home, away);
+  simulateToEnd(st, manualSubs);
+  const d = finalizeData(st);
 
-  const lineups = await buildLineupSnapshot(admin, fx.home_club_id, fx.away_club_id, home, away);
-  const ratings: Record<string, number> = {};
-  for (const [id, c] of Object.entries(result.contributions)) ratings[id] = Math.round(c.rating * 10) / 10;
+  const lineups = await buildLineupSnapshot(admin, fx.home_club_id, fx.away_club_id, onFieldStarters(st.home), onFieldStarters(st.away));
   await admin.from('fixture_simulations').upsert({
-    fixture_id: fixtureId, home_score: result.homeScore, away_score: result.awayScore,
-    seed, stats: result.stats, lineups, ratings,
-    factors: { contributions: result.contributions, manualSubs }, simulated_at: new Date().toISOString(),
+    fixture_id: fixtureId, home_score: d.homeScore, away_score: d.awayScore,
+    seed, stats: d.stats, lineups, ratings: d.ratings,
+    factors: { contributions: d.contributions, manualSubs }, simulated_at: new Date().toISOString(),
   }, { onConflict: 'fixture_id' });
   await admin.from('match_events').delete().eq('fixture_id', fixtureId);
-  await admin.from('match_events').insert(result.events.map((e) => ({
+  await admin.from('match_events').insert(d.events.map((e) => ({
     fixture_id: fixtureId, minute: e.minute, type: e.type, club_id: e.clubId ?? null, player_id: e.playerId ?? null,
     detail: { ...e.detail, text: e.text },
   })));
@@ -347,7 +352,7 @@ async function applyPlayerConditions(
 }
 
 // Собрать позиционированные составы (name + x,y) из схем клубов
-async function buildLineupSnapshot(
+export async function buildLineupSnapshot(
   admin: Admin, homeId: string, awayId: string,
   home: { starters: { name: string; slot: string | null; position: string }[] },
   away: { starters: { name: string; slot: string | null; position: string }[] },

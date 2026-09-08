@@ -42,7 +42,7 @@ export type EngineTeam = {
 
 export type MatchEvent = {
   minute: number;
-  type: 'kickoff' | 'goal' | 'shot' | 'save' | 'yellow_card' | 'red_card' | 'injury' | 'substitution' | 'halftime' | 'fulltime' | 'chance' | 'offside' | 'foul' | 'corner';
+  type: 'kickoff' | 'goal' | 'shot' | 'save' | 'yellow_card' | 'red_card' | 'injury' | 'substitution' | 'halftime' | 'fulltime' | 'chance' | 'offside' | 'foul' | 'corner' | 'stoppage';
   clubId?: string;
   playerId?: string;
   detail?: Record<string, unknown>;
