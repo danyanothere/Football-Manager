@@ -79,7 +79,7 @@ export default async function LivePage({ params }: { params: Promise<{ id: strin
         <span className="eyebrow text-[var(--accent)]">Прямой эфир</span>
       </div>
       <LiveMatch
-        fixtureId={id} mySide={mySide} hvh={hvh}
+        fixtureId={id} homeClubId={fixture.home_club_id} mySide={mySide} hvh={hvh}
         home={{ name: home.name, short: home.short_name, color: home.primary_color, textColor: home.secondary_color, ovr: hMeta.ovr }}
         away={{ name: away.name, short: away.short_name, color: away.primary_color, textColor: away.secondary_color, ovr: aMeta.ovr }}
         initial={initial} advanceAction={liveAdvance} commandAction={liveCommand} finalizeAction={liveFinalize} controlAction={liveControl}

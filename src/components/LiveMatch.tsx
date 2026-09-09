@@ -3,9 +3,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Play, Pause, ArrowLeftRight, Goal, Square, HeartPulse, Flag, CornerUpRight, ShieldAlert, Clock, Target, Loader, type LucideIcon } from 'lucide-react';
-import Pitch from './Pitch';
+import MatchField, { type RevealState } from './MatchField';
 import { ClubBadge } from './ui';
 import { createClient } from '@/lib/supabase/client';
+
+// Стабильный seed из fixtureId (детерминированная визуальная анимация)
+const seedFrom = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
 
 type TeamMeta = { name: string; short: string; color: string; textColor: string; ovr: number | null };
 type PanelP = { id: string; name: string; pos: string; stamina: number; rating: number };
@@ -26,29 +29,10 @@ const FEED = ['goal', 'yellow_card', 'red_card', 'injury', 'substitution', 'offs
 const fitColor = (f: number) => f >= 75 ? 'var(--accent)' : f >= 55 ? 'var(--text-secondary)' : f >= 40 ? '#f2b84b' : 'var(--red)';
 const surname = (n: string) => n.trim().split(/\s+/).slice(-1)[0] || n;
 
-// Расстановка on-field игроков по группам (тактическая доска). home атакует вправо.
-function positioned(players: PanelP[], side: 'home' | 'away', color: string, textColor: string, jitter: number) {
-  const grp = (p: PanelP) => p.pos === 'GK' ? 'GK' : ['LB', 'CB', 'RB', 'LWB', 'RWB'].includes(p.pos) ? 'DEF' : ['LW', 'RW', 'CF', 'ST'].includes(p.pos) ? 'FWD' : 'MID';
-  const rows: Record<string, PanelP[]> = { GK: [], DEF: [], MID: [], FWD: [] };
-  for (const p of players) rows[grp(p)].push(p);
-  const depth: Record<string, number> = side === 'home' ? { GK: 0.06, DEF: 0.26, MID: 0.46, FWD: 0.66 } : { GK: 0.94, DEF: 0.74, MID: 0.54, FWD: 0.34 };
-  const out: { id: string; x: number; y: number; label: string; name: string; color: string; textColor: string; gk: boolean }[] = [];
-  for (const g of ['GK', 'DEF', 'MID', 'FWD']) {
-    const list = rows[g]; const n = list.length;
-    list.forEach((p, i) => {
-      const y = n === 1 ? 0.5 : 0.16 + (i / (n - 1)) * 0.68;
-      const jx = (Math.sin((p.id.charCodeAt(0) + jitter) * 1.3) * 0.012);
-      const jy = (Math.cos((p.id.charCodeAt(1 % p.id.length) + jitter) * 1.1) * 0.02);
-      out.push({ id: p.id, x: Math.max(0.04, Math.min(0.96, depth[g] + jx)), y: Math.max(0.06, Math.min(0.94, y + jy)), label: p.pos, name: surname(p.name), color, textColor, gk: g === 'GK' });
-    });
-  }
-  return out;
-}
-
 export default function LiveMatch({
-  fixtureId, mySide, hvh, home, away, initial, advanceAction, commandAction, finalizeAction, controlAction,
+  fixtureId, homeClubId, mySide, hvh, home, away, initial, advanceAction, commandAction, finalizeAction, controlAction,
 }: {
-  fixtureId: string; mySide: 'home' | 'away'; hvh: boolean; home: TeamMeta; away: TeamMeta; initial: Snapshot;
+  fixtureId: string; homeClubId: string; mySide: 'home' | 'away'; hvh: boolean; home: TeamMeta; away: TeamMeta; initial: Snapshot;
   advanceAction: (fixtureId: string) => Promise<Snapshot | null>;
   commandAction: (fixtureId: string, outId: string, inId: string) => Promise<{ ok: boolean; error?: string }>;
   finalizeAction: (fixtureId: string) => Promise<{ ok: boolean }>;
@@ -59,7 +43,7 @@ export default function LiveMatch({
   const [playing, setPlaying] = useState(true);
   const [speed, setSpeed] = useState(1);
   const [finalizing, setFinalizing] = useState(false);
-  const [tick, setTick] = useState(0);
+  const [reveal, setReveal] = useState<RevealState | null>(null);
   const [subOpen, setSubOpen] = useState(false);
   const [selOut, setSelOut] = useState<string | null>(null);
   const [selIn, setSelIn] = useState<string | null>(null);
@@ -97,14 +81,19 @@ export default function LiveMatch({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fixtureId, done]);
 
-  // Лёгкое «дыхание» расстановки
-  useEffect(() => { if (done) return; const t = setInterval(() => setTick((x) => x + 1), 900); return () => clearInterval(t); }, [done]);
+  // Отображаемый счёт/лента идут от ВИЗУАЛЬНОГО раскрытия (гол виден только
+  // после того как мяч визуально дошёл до ворот). После FULL — authoritative.
+  const dispHome = done ? snap.scoreHome : reveal?.hs ?? 0;
+  const dispAway = done ? snap.scoreAway : reveal?.as ?? 0;
+  const seed = seedFrom(fixtureId);
+  const secondHalf = snap.period === 'SECOND' || snap.period === 'FULL';
+  const targetMinute = snap.inStoppage ? (snap.period === 'FIRST' ? 45 : 90) + snap.stoppageMin : snap.minute;
 
   const clock = snap.inStoppage ? `${snap.period === 'FIRST' ? 45 : 90}+${snap.stoppageMin}` : `${snap.minute}`;
   const phaseLabel = snap.period === 'FIRST' ? '1-й тайм' : snap.period === 'SECOND' ? '2-й тайм' : 'Матч завершён';
   const mine = snap[mySide];
-  const pitchPlayers = [...positioned(snap.home.onField, 'home', home.color, home.textColor, tick), ...positioned(snap.away.onField, 'away', away.color, away.textColor, tick + 7)];
-  const feed = snap.events.filter((e) => FEED.includes(e.type));
+  const toFP = (arr: PanelP[]) => arr.map((p) => ({ id: p.id, name: p.name, pos: p.pos, stamina: p.stamina }));
+  const feed = (done ? snap.events : reveal?.revealed ?? []).filter((e) => FEED.includes(e.type));
 
   async function confirmSub() {
     if (!selOut || !selIn) return;
@@ -130,7 +119,7 @@ export default function LiveMatch({
           <ClubBadge short={home.short} primary={home.color} secondary={home.textColor} size={30} />
         </div>
         <div className="text-center px-1 shrink-0">
-          <div className="score-num text-2xl leading-none">{snap.scoreHome} : {snap.scoreAway}</div>
+          <div className="score-num text-2xl leading-none">{dispHome} : {dispAway}</div>
           <div className="text-[11px] text-[var(--accent)] tabular mt-0.5">{clock}&apos; · {phaseLabel}</div>
         </div>
         <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -156,7 +145,13 @@ export default function LiveMatch({
       {/* Поле + лента */}
       <div className="grid lg:grid-cols-[1fr_340px] gap-3 items-stretch">
         <div className="relative min-w-0">
-          <Pitch players={pitchPlayers} animate />
+          <MatchField
+            home={toFP(snap.home.onField)} away={toFP(snap.away.onField)}
+            homeClubId={homeClubId}
+            homeColor={home.color} homeTextColor={home.textColor} awayColor={away.color} awayTextColor={away.textColor}
+            events={snap.events} targetMinute={targetMinute} secondHalf={secondHalf} seed={seed}
+            paused={!playing && !hvh} speed={speed}
+            onReveal={setReveal} />
           {done && (
             <div className="absolute inset-0 grid place-items-center bg-black/75 backdrop-blur-sm rounded-xl">
               <div className="text-center">
