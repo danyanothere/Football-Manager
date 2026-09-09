@@ -4,8 +4,8 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { loadSubmissions, buildTeamFromSubmission, buildLineupSnapshot, publishFixture } from './runMatch';
-import { createMatchState, stepMatch, applyCommand, simulateToEnd, finalizeData, stepsForElapsed, type MatchEngineState } from './liveEngine';
+import { loadSubmissions, buildTeamFromSubmission, buildLineupSnapshot, publishFixture, persistMatchEvents } from './runMatch';
+import { createMatchState, stepMatch, applyCommand, simulateToEnd, finalizeData, startingEleven, stepsForElapsed, type MatchEngineState } from './liveEngine';
 import { LC } from './lifecycle';
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -140,21 +140,29 @@ export async function finalizeSession(admin: Admin, fixtureId: string): Promise<
   const d = finalizeData(st);
 
   const { data: fx } = await admin.from('fixtures').select('home_club_id, away_club_id').eq('id', fixtureId).maybeSingle();
-  const homeStarters = st.home.players.filter((p) => p.onField).map((p) => ({ name: p.name, slot: p.slot, position: p.position }));
-  const awayStarters = st.away.players.filter((p) => p.onField).map((p) => ({ name: p.name, slot: p.slot, position: p.position }));
-  const lineups = await buildLineupSnapshot(admin, fx!.home_club_id, fx!.away_club_id, { starters: homeStarters }, { starters: awayStarters });
+  // Составы — СТАРТОВЫЕ XI с детальными позициями (не финальный после замен);
+  // сами замены видны в ленте событий (type=substitution).
+  const xi = startingEleven(st);
+  const lineups = await buildLineupSnapshot(admin, fx!.home_club_id, fx!.away_club_id, xi.home, xi.away);
 
+  // 1) Канонический результат (счёт/статы/составы/оценки/вклад).
   await admin.from('fixture_simulations').upsert({
     fixture_id: fixtureId, home_score: d.homeScore, away_score: d.awayScore, seed: st.seed,
     stats: d.stats, lineups, ratings: d.ratings, factors: { contributions: d.contributions }, simulated_at: new Date().toISOString(),
   }, { onConflict: 'fixture_id' });
-  await admin.from('match_events').delete().eq('fixture_id', fixtureId);
-  await admin.from('match_events').insert(d.events.map((e) => ({
-    fixture_id: fixtureId, minute: e.minute, type: e.type, club_id: e.clubId ?? null, player_id: e.playerId ?? null,
-    detail: { ...e.detail, text: e.text },
-  })));
+
+  // 2) Канонические события live-сессии. Если сохранить не удалось — НЕ публикуем
+  //    частичный отчёт: откатываем сессию в LIVE, чтобы sweep/повтор дофинализировал.
+  const persisted = await persistMatchEvents(admin, fixtureId, d.events);
+  if (!persisted.ok) {
+    await admin.from('match_sessions').update({ status: 'LIVE', updated_at: new Date().toISOString() }).eq('fixture_id', fixtureId);
+    console.error('finalizeSession: события не сохранены, откат в LIVE для повтора:', persisted.error);
+    return false;
+  }
+
+  // 3) Только теперь публикуем (идемпотентно: таблица/финансы/состояние ровно раз).
   await admin.from('fixtures').update({ lifecycle: LC.HIDDEN, status: 'live' }).eq('id', fixtureId);
-  await publishFixture(admin, fixtureId); // идемпотентно: таблица/финансы/состояние один раз
+  await publishFixture(admin, fixtureId);
   await admin.from('match_sessions').update({ status: 'COMPLETED', finalized_at: new Date().toISOString(), engine_state: st }).eq('fixture_id', fixtureId);
   return true;
 }

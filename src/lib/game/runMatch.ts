@@ -14,20 +14,47 @@ import {
   FRIENDLY_FITNESS_MULTIPLIER, FRIENDLY_INJURY_MULTIPLIER, MAX_SUBSTITUTIONS,
 } from './config';
 import { type EngineTeam, type EnginePlayer, type SubRule, type MatchResult } from './engine';
-import { createMatchState, simulateToEnd, finalizeData, type MatchEngineState } from './liveEngine';
+import { createMatchState, simulateToEnd, finalizeData, startingEleven } from './liveEngine';
 
 // Замена, запланированная заранее (для precompute/instant): минута + клуб.
 type SchedSub = { minute: number; clubId: string; outId: string; inId: string };
-// Стартовые позиции команды из состояния движка (для снимка расстановки)
-const onFieldStarters = (side: MatchEngineState['home']) => ({
-  starters: side.players.filter((p) => p.onField).map((p) => ({ name: p.name, slot: p.slot, position: p.position })),
-});
 import { applyResult, type StandRow } from './standings';
 import { SLOT_TO_POS, slotCompatibility } from './positions';
 import { LC } from './lifecycle';
 import type { PositionType, TacticStyle } from './types';
 
 type Admin = ReturnType<typeof createAdminClient>;
+
+// Разрешённые значения enum event_type (см. миграции 0001/0012/0017).
+// Движок эмитит события строго этих типов; список — защита от того, чтобы одно
+// неизвестное значение не уронило весь пакетный INSERT (как было со 'stoppage').
+const ALLOWED_EVENT_TYPES = new Set([
+  'kickoff', 'goal', 'shot', 'save', 'yellow_card', 'red_card', 'injury',
+  'substitution', 'halftime', 'fulltime', 'chance', 'offside', 'foul', 'corner', 'stoppage',
+]);
+
+type EngineEventLite = { minute: number; type: string; clubId?: string | null; playerId?: string | null; text: string; detail?: Record<string, unknown> };
+
+// Канонично сохранить ленту событий матча: удалить прежние и вставить новые
+// с seq (порядок = хронология движка). Возвращает ошибку, если INSERT упал —
+// вызывающий обязан не публиковать частичный результат.
+export async function persistMatchEvents(admin: Admin, fixtureId: string, events: EngineEventLite[]): Promise<{ ok: boolean; error?: string; skipped: number }> {
+  const rows: { fixture_id: string; seq: number; minute: number; type: string; club_id: string | null; player_id: string | null; detail: Record<string, unknown> }[] = [];
+  let skipped = 0;
+  events.forEach((e, i) => {
+    if (!ALLOWED_EVENT_TYPES.has(e.type)) { skipped++; return; } // не роняем весь insert из-за одного будущего типа
+    rows.push({
+      fixture_id: fixtureId, seq: i, minute: e.minute, type: e.type,
+      club_id: e.clubId ?? null, player_id: e.playerId ?? null,
+      detail: { ...(e.detail ?? {}), text: e.text },
+    });
+  });
+  await admin.from('match_events').delete().eq('fixture_id', fixtureId);
+  if (!rows.length) return { ok: true, skipped };
+  const { error } = await admin.from('match_events').insert(rows);
+  if (error) return { ok: false, error: error.message, skipped };
+  return { ok: true, skipped };
+}
 
 export type Snapshot = {
   formation_id: string | null;
@@ -123,19 +150,16 @@ export async function simulateReadyFixture(admin: Admin, fx: FixtureLite): Promi
   simulateToEnd(st);
   const d = finalizeData(st);
 
-  const lineups = await buildLineupSnapshot(admin, fx.home_club_id, fx.away_club_id, onFieldStarters(st.home), onFieldStarters(st.away));
+  const xi = startingEleven(st);
+  const lineups = await buildLineupSnapshot(admin, fx.home_club_id, fx.away_club_id, xi.home, xi.away);
   await admin.from('fixture_simulations').upsert({
     fixture_id: fx.id, home_score: d.homeScore, away_score: d.awayScore,
     seed, stats: d.stats, lineups, ratings: d.ratings,
     factors: { contributions: d.contributions, manualSubs: [] }, simulated_at: new Date().toISOString(),
   }, { onConflict: 'fixture_id' });
 
-  await admin.from('match_events').delete().eq('fixture_id', fx.id);
-  await admin.from('match_events').insert(d.events.map((e) => ({
-    fixture_id: fx.id, minute: e.minute, type: e.type,
-    club_id: e.clubId ?? null, player_id: e.playerId ?? null,
-    detail: { ...e.detail, text: e.text },
-  })));
+  const persisted = await persistMatchEvents(admin, fx.id, d.events);
+  if (!persisted.ok) throw new Error(`Не удалось сохранить события матча: ${persisted.error}`);
 
   await admin.from('fixtures').update({ seed, status: 'live', lifecycle: LC.HIDDEN }).eq('id', fx.id);
   return d as MatchResult;
@@ -185,17 +209,15 @@ export async function applyLiveSub(
   simulateToEnd(st, manualSubs);
   const d = finalizeData(st);
 
-  const lineups = await buildLineupSnapshot(admin, fx.home_club_id, fx.away_club_id, onFieldStarters(st.home), onFieldStarters(st.away));
+  const xi = startingEleven(st);
+  const lineups = await buildLineupSnapshot(admin, fx.home_club_id, fx.away_club_id, xi.home, xi.away);
   await admin.from('fixture_simulations').upsert({
     fixture_id: fixtureId, home_score: d.homeScore, away_score: d.awayScore,
     seed, stats: d.stats, lineups, ratings: d.ratings,
     factors: { contributions: d.contributions, manualSubs }, simulated_at: new Date().toISOString(),
   }, { onConflict: 'fixture_id' });
-  await admin.from('match_events').delete().eq('fixture_id', fixtureId);
-  await admin.from('match_events').insert(d.events.map((e) => ({
-    fixture_id: fixtureId, minute: e.minute, type: e.type, club_id: e.clubId ?? null, player_id: e.playerId ?? null,
-    detail: { ...e.detail, text: e.text },
-  })));
+  const persisted = await persistMatchEvents(admin, fixtureId, d.events);
+  if (!persisted.ok) return { ok: false, error: `Не удалось сохранить события: ${persisted.error}` };
 
   return { ok: true, subsUsed: mineSubs.length + 1 };
 }
@@ -377,12 +399,16 @@ export async function buildLineupSnapshot(
     const used = new Set<number>();
     return slots.map((s) => {
       const need = s.pos ?? SLOT_TO_POS[s.slot] ?? 'MID';
-      let idx = starters.findIndex((x, i) => !used.has(i) && x.position === need);
+      // 1) точное совпадение по тактическому слоту (детальная позиция);
+      // 2) по группе позиции; 3) любой свободный игрок.
+      let idx = starters.findIndex((x, i) => !used.has(i) && x.slot === s.slot);
+      if (idx === -1) idx = starters.findIndex((x, i) => !used.has(i) && (SLOT_TO_POS[x.slot ?? ''] ?? x.position) === need);
       if (idx === -1) idx = starters.findIndex((_, i) => !used.has(i));
       if (idx >= 0) used.add(idx);
       const p = idx >= 0 ? starters[idx] : undefined;
       const c = custom[s.slot] ?? { x: s.x, y: s.y };
-      return { name: (p?.name ?? '').trim().split(/\s+/).slice(-1)[0] || '', x: c.x, y: c.y, position: (p?.position ?? need) as PositionType };
+      // Показываем сыгранную ДЕТАЛЬНУЮ позицию (slot), не общую группу.
+      return { name: (p?.name ?? '').trim().split(/\s+/).slice(-1)[0] || '', x: c.x, y: c.y, position: (p?.slot ?? s.slot) as string };
     });
   };
 

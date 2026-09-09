@@ -8,7 +8,9 @@ import { reportAccess } from '@/lib/game/lifecycle';
 import { Goal, Square, HeartPulse, ArrowLeftRight, Flag, CornerUpRight, ShieldAlert, Target, Star, Play, type LucideIcon } from 'lucide-react';
 
 type ClubMeta = { id: string; name: string; short_name: string; primary_color: string; secondary_color: string };
-type Ev = { minute: number; type: string; club_id: string | null; player_id: string | null; detail: { text?: string; assist?: string } | null };
+type Ev = { minute: number; seq: number | null; type: string; club_id: string | null; player_id: string | null; detail: { text?: string; assist?: string; stoppage?: number } | null };
+// Отображаемая минута с добавленным временем: 45+2', 90+4'.
+const dispMin = (e: Ev) => e.detail?.stoppage ? `${e.minute}+${e.detail.stoppage}` : `${e.minute}`;
 type RP = { name: string; position: string };
 type Stats = Record<string, number>;
 
@@ -62,7 +64,8 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
   const stats = snap?.stats; const ratings = snap?.ratings ?? {};
 
   const { data: eventsRaw } = await admin.from('match_events')
-    .select('minute, type, club_id, player_id, detail').eq('fixture_id', id).order('minute', { ascending: true });
+    .select('minute, seq, type, club_id, player_id, detail').eq('fixture_id', id)
+    .order('minute', { ascending: true }).order('seq', { ascending: true, nullsFirst: true });
   const events = (eventsRaw ?? []) as Ev[];
 
   const motmEntry = Object.entries(ratings).sort((a, b) => b[1] - a[1])[0];
@@ -124,7 +127,7 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
                 const p = g.player_id ? byId.get(g.player_id) : null;
                 const scorer = p ? `${p.first_name} ${p.last_name}` : 'Гол';
                 const home_ = g.club_id === fx.home_club_id;
-                return <li key={i} className="flex items-center gap-2"><span className="tabular text-[var(--text-muted)] w-8">{g.minute}&apos;</span><Goal size={14} className="text-[var(--accent)]" /><span className={home_ ? '' : 'ml-auto flex-row-reverse text-right'}>{scorer}</span></li>;
+                return <li key={i} className="flex items-center gap-2"><span className="tabular text-[var(--text-muted)] w-10">{dispMin(g)}&apos;</span><Goal size={14} className="text-[var(--accent)]" /><span className={home_ ? '' : 'ml-auto flex-row-reverse text-right'}>{scorer}</span></li>;
               })}
             </ul>
           )}
@@ -172,9 +175,9 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
             return (
               <li key={i} className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${e.type === 'goal' ? 'border border-[var(--accent-border)]' : 'border border-[var(--border)]'}`}
                 style={{ background: e.type === 'goal' ? 'var(--accent-soft)' : 'var(--surface)' }}>
-                <span className="w-7 text-right tabular text-[var(--text-muted)] shrink-0">{e.minute}&apos;</span>
+                <span className="w-10 text-right tabular text-[var(--text-muted)] shrink-0">{dispMin(e)}&apos;</span>
                 <Icon size={15} className="shrink-0" style={{ color: m.color }} fill={m.fill ? m.color : 'none'} />
-                <span className={e.type === 'goal' ? 'font-semibold' : ''}>{(e.detail?.text ?? e.type).replace(/^\d+'\s*/, '')}</span>
+                <span className={e.type === 'goal' ? 'font-semibold' : ''}>{(e.detail?.text ?? e.type).replace(/^\d+\+?\d*'\s*/, '')}</span>
               </li>
             );
           })}

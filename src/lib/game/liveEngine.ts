@@ -22,6 +22,7 @@ export type LivePlayer = {
   pace: number; shooting: number; passing: number; dribbling: number; defending: number; physical: number; goalkeeping: number;
   eff0: number;       // базовый множитель (fitness/morale/form/позиция на старте)
   stamina: number;    // живая выносливость 0..100
+  started: boolean;   // был в стартовом составе (для отчёта: старт XI ≠ финальный XI)
   onField: boolean;
   yellow: number; red: boolean; injured: boolean;
   goals: number; assists: number; minutes: number; rating: number; startedMin: number;
@@ -104,7 +105,7 @@ function toLive(p: EnginePlayer, started: boolean): LivePlayer {
   return {
     id: p.id, name: p.name, position: p.position, detail: p.slot ?? p.position, slot: p.slot ?? null,
     pace: p.pace, shooting: p.shooting, passing: p.passing, dribbling: p.dribbling, defending: p.defending, physical: p.physical, goalkeeping: p.goalkeeping,
-    eff0: p.eff, stamina: p.fitness, onField: started, yellow: 0, red: false, injured: false,
+    eff0: p.eff, stamina: p.fitness, started, onField: started, yellow: 0, red: false, injured: false,
     goals: 0, assists: 0, minutes: 0, rating: 6.0, startedMin: 0,
   };
 }
@@ -355,6 +356,13 @@ export function simulateToEnd(s: MatchEngineState, scheduled: { minute: number; 
     stepMatch(s);
   }
   return s;
+}
+
+// Стартовый состав (для отчёта: именно XI на свисток, не финальный после замен).
+// Возвращает detailed slot как played position.
+export function startingEleven(s: MatchEngineState) {
+  const xi = (side: SideState) => side.players.filter((p) => p.started).map((p) => ({ name: p.name, slot: p.slot, position: p.detail || p.position }));
+  return { home: { starters: xi(s.home) }, away: { starters: xi(s.away) } };
 }
 
 // ---- Данные для персистентности при finalize ----
