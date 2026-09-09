@@ -7,7 +7,7 @@ import type { TeamMatchStats } from '@/lib/game/engine';
 import MatchViewer from '@/components/MatchViewer';
 import LiveMatch from '@/components/LiveMatch';
 import { createSession } from '@/lib/game/matchSession';
-import { liveAdvance, liveCommand, liveFinalize } from '../../actions';
+import { liveAdvance, liveCommand, liveFinalize, liveControl } from '../../actions';
 
 type ClubMeta = { name: string; short_name: string; primary_color: string; secondary_color: string };
 type RP = { name: string; x: number; y: number; position: string };
@@ -31,7 +31,7 @@ export default async function LivePage({ params }: { params: Promise<{ id: strin
 
   const { data: fixture } = await supabase
     .from('fixtures')
-    .select('id, home_club_id, away_club_id, lifecycle, snapshot, home:home_club_id(name, short_name, primary_color, secondary_color), away:away_club_id(name, short_name, primary_color, secondary_color)')
+    .select('id, home_club_id, away_club_id, lifecycle, snapshot, home:home_club_id(owner_id, name, short_name, primary_color, secondary_color), away:away_club_id(owner_id, name, short_name, primary_color, secondary_color)')
     .eq('id', id).maybeSingle();
   if (!fixture) redirect('/dashboard');
 
@@ -70,6 +70,7 @@ export default async function LivePage({ params }: { params: Promise<{ id: strin
   const initial = await createSession(admin, id); // идемпотентно: создаёт или возвращает текущий
   if (!initial) redirect(`/dashboard/match/${id}`);
   const mySide: 'home' | 'away' = fixture.home_club_id === myClub!.id ? 'home' : 'away';
+  const hvh = !!((fixture.home as unknown as { owner_id: string | null }).owner_id && (fixture.away as unknown as { owner_id: string | null }).owner_id);
 
   return (
     <div className="app-content max-w-[1400px]">
@@ -78,10 +79,10 @@ export default async function LivePage({ params }: { params: Promise<{ id: strin
         <span className="eyebrow text-[var(--accent)]">Прямой эфир</span>
       </div>
       <LiveMatch
-        fixtureId={id} mySide={mySide}
+        fixtureId={id} mySide={mySide} hvh={hvh}
         home={{ name: home.name, short: home.short_name, color: home.primary_color, textColor: home.secondary_color, ovr: hMeta.ovr }}
         away={{ name: away.name, short: away.short_name, color: away.primary_color, textColor: away.secondary_color, ovr: aMeta.ovr }}
-        initial={initial} advanceAction={liveAdvance} commandAction={liveCommand} finalizeAction={liveFinalize}
+        initial={initial} advanceAction={liveAdvance} commandAction={liveCommand} finalizeAction={liveFinalize} controlAction={liveControl}
       />
     </div>
   );

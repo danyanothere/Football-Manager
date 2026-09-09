@@ -4,6 +4,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { resolveEligibleFixtures } from '@/lib/game/orchestrator';
+import { sweepLiveSessions } from '@/lib/game/matchSession';
 import { awardSeasonIfComplete } from '@/lib/game/league';
 
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,9 @@ export async function GET(req: NextRequest) {
   let resolved = 0;
   try { const r = await resolveEligibleFixtures(admin); resolved = r.resolved; }
   catch (e) { console.error('orchestrator error', e); }
+
+  // Авто-финализация live-сессий, достигших FULL_TIME или брошенных
+  try { await sweepLiveSessions(admin); } catch (e) { console.error('sweep sessions', e); }
 
   // Если сезон завершён — начислить призовые и закрыть его
   try { await awardSeasonIfComplete(admin); } catch (e) { console.error('season award', e); }

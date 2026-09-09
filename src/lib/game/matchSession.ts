@@ -5,7 +5,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { loadSubmissions, buildTeamFromSubmission, buildLineupSnapshot, publishFixture } from './runMatch';
-import { createMatchState, stepMatch, applyCommand, simulateToEnd, finalizeData, type MatchEngineState } from './liveEngine';
+import { createMatchState, stepMatch, applyCommand, simulateToEnd, finalizeData, stepsForElapsed, type MatchEngineState } from './liveEngine';
 import { LC } from './lifecycle';
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -57,28 +57,63 @@ export async function createSession(admin: Admin, fixtureId: string): Promise<Li
   return snapshot(st, 'LIVE');
 }
 
-// Продвинуть сессию до targetMinute. Атомарный lock — только один advance выигрывает.
-export async function advanceSession(admin: Admin, fixtureId: string, targetMinute: number): Promise<LiveSnapshot | null> {
-  const nowIso = new Date().toISOString();
+// Продвинуть сессию ПО СЕРВЕРНОМУ ВРЕМЕНИ (не по числу вызовов). Атомарный lock:
+// один вызов выигрывает и обновляет last_advanced_at; параллельные видят elapsed≈0
+// и не ускоряют матч. По достижении FULL — идемпотентная финализация.
+export async function advanceSession(admin: Admin, fixtureId: string): Promise<LiveSnapshot | null> {
+  const now = Date.now(); const nowIso = new Date(now).toISOString();
   const token = randomUUID();
   const { data: locked } = await admin.from('match_sessions')
-    .update({ processing_token: token, processing_until: new Date(Date.now() + 10_000).toISOString() })
+    .update({ processing_token: token, processing_until: new Date(now + 10_000).toISOString() })
     .eq('fixture_id', fixtureId).eq('status', 'LIVE')
     .or(`processing_token.is.null,processing_until.lt.${nowIso}`)
-    .select('engine_state').maybeSingle();
+    .select('engine_state, last_advanced_at').maybeSingle();
   if (!locked) {
     const { data: cur } = await admin.from('match_sessions').select('engine_state, status').eq('fixture_id', fixtureId).maybeSingle();
     return cur ? snapshot(cur.engine_state as MatchEngineState, cur.status) : null;
   }
   const st = locked.engine_state as MatchEngineState;
-  const target = Math.max(0, Math.min(90, Math.round(targetMinute)));
-  let guard = 0;
-  while (st.period !== 'FULL' && (st.minute < target || st.inStoppage) && guard++ < 300) stepMatch(st);
+
+  if (st.paused) {
+    // Пауза (HvB): время не идёт, держим last_advanced_at свежим (не будет скачка при снятии).
+    await admin.from('match_sessions').update({ processing_token: null, processing_until: null, last_advanced_at: nowIso, updated_at: nowIso }).eq('fixture_id', fixtureId);
+    return snapshot(st, 'LIVE');
+  }
+
+  const elapsedSec = (now - Date.parse(locked.last_advanced_at)) / 1000;
+  const { steps, carry } = stepsForElapsed(elapsedSec, st.rate, st.carry);
+  st.carry = carry;
+  for (let i = 0; i < steps && st.period !== 'FULL'; i++) stepMatch(st);
+
   await admin.from('match_sessions').update({
     engine_state: st, minute: st.minute, period: st.period,
     processing_token: null, processing_until: null, last_advanced_at: nowIso, updated_at: nowIso,
   }).eq('fixture_id', fixtureId);
-  return snapshot(st, st.period === 'FULL' ? 'LIVE' : 'LIVE');
+
+  if (st.period === 'FULL') await finalizeSession(admin, fixtureId); // авто-финализация на FULL_TIME
+  return snapshot(st, st.period === 'FULL' ? 'COMPLETED' : 'LIVE');
+}
+
+// Скорость (HvB) / пауза (HvB). Для HvH управление скоростью/паузой запрещено.
+export async function setLiveControl(admin: Admin, fixtureId: string, opts: { rate?: number; paused?: boolean }): Promise<boolean> {
+  const { data: sess } = await admin.from('match_sessions').select('engine_state, status').eq('fixture_id', fixtureId).maybeSingle();
+  if (!sess || sess.status !== 'LIVE') return false;
+  const st = sess.engine_state as MatchEngineState;
+  if (opts.rate != null) st.rate = Math.max(0.25, Math.min(6, opts.rate));
+  if (opts.paused != null) st.paused = opts.paused;
+  await admin.from('match_sessions').update({ engine_state: st, updated_at: new Date().toISOString() }).eq('fixture_id', fixtureId);
+  return true;
+}
+
+// Cron: доиграть/финализировать зависшие сессии (FULL или брошенные людьми).
+export async function sweepLiveSessions(admin: Admin, staleSec = 120) {
+  const { data: rows } = await admin.from('match_sessions').select('fixture_id, engine_state, last_advanced_at').eq('status', 'LIVE');
+  for (const r of rows ?? []) {
+    const st = r.engine_state as MatchEngineState;
+    const stale = (Date.now() - Date.parse(r.last_advanced_at)) / 1000 > staleSec;
+    if (st.period === 'FULL') { await finalizeSession(admin, r.fixture_id); continue; }
+    if (stale) { await advanceSession(admin, r.fixture_id); } // догонит по времени; при FULL сам финализирует
+  }
 }
 
 // Команда менеджера: подготовить замену (применится на следующем шаге).

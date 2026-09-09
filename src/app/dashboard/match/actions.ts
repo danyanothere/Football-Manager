@@ -8,7 +8,7 @@ import { ensureSeason, createBotClub, generateSchedule } from '@/lib/game/league
 import { ensureAutoSubmission, submitHumanLineup } from '@/lib/game/submissions';
 import { resolveFixture, recordView, ensureSimulated, tryPublish } from '@/lib/game/orchestrator';
 import { applyLiveSub } from '@/lib/game/runMatch';
-import { createSession, advanceSession, commandSub, finalizeSession, type LiveSnapshot } from '@/lib/game/matchSession';
+import { createSession, advanceSession, commandSub, finalizeSession, setLiveControl, type LiveSnapshot } from '@/lib/game/matchSession';
 import { applyTransaction } from '@/lib/game/finance';
 import { SEASON_SPONSOR_REWARD } from '@/lib/game/economy';
 import { LC } from '@/lib/game/lifecycle';
@@ -60,12 +60,25 @@ export async function watchMatch(formData: FormData) {
   redirect(`/dashboard/match/${fixtureId}/live`);
 }
 
-// LIVE: продвинуть сессию до целевой минуты (authoritative). Возвращает снимок.
-export async function liveAdvance(fixtureId: string, target: number): Promise<LiveSnapshot | null> {
+// LIVE: продвинуть сессию по серверному времени (authoritative). Возвращает снимок.
+export async function liveAdvance(fixtureId: string): Promise<LiveSnapshot | null> {
   const { clubId } = await requireClub();
   const admin = createAdminClient();
   await assertParticipant(admin, fixtureId, clubId);
-  return advanceSession(admin, fixtureId, target);
+  return advanceSession(admin, fixtureId);
+}
+
+// LIVE: скорость/пауза — только Human-vs-Bot (в HvH нельзя останавливать соперника).
+export async function liveControl(fixtureId: string, rate?: number, paused?: boolean): Promise<{ ok: boolean }> {
+  const { clubId } = await requireClub();
+  const admin = createAdminClient();
+  await assertParticipant(admin, fixtureId, clubId);
+  const { data: fx } = await admin.from('fixtures')
+    .select('home:home_club_id(owner_id), away:away_club_id(owner_id)').eq('id', fixtureId).maybeSingle();
+  const hvh = !!(fx && (fx.home as unknown as { owner_id: string | null })?.owner_id && (fx.away as unknown as { owner_id: string | null })?.owner_id);
+  if (hvh) return { ok: false }; // общий матч нельзя ускорять/ставить на паузу
+  const ok = await setLiveControl(admin, fixtureId, { rate, paused });
+  return { ok };
 }
 
 // LIVE: команда замены (только своей команды).

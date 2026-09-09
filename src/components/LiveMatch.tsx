@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Play, Pause, ArrowLeftRight, Goal, Square, HeartPulse, Flag, CornerUpRight, ShieldAlert, Clock, Target, Loader, type LucideIcon } from 'lucide-react';
 import Pitch from './Pitch';
 import { ClubBadge } from './ui';
+import { createClient } from '@/lib/supabase/client';
 
 type TeamMeta = { name: string; short: string; color: string; textColor: string; ovr: number | null };
 type PanelP = { id: string; name: string; pos: string; stamina: number; rating: number };
@@ -45,12 +46,13 @@ function positioned(players: PanelP[], side: 'home' | 'away', color: string, tex
 }
 
 export default function LiveMatch({
-  fixtureId, mySide, home, away, initial, advanceAction, commandAction, finalizeAction,
+  fixtureId, mySide, hvh, home, away, initial, advanceAction, commandAction, finalizeAction, controlAction,
 }: {
-  fixtureId: string; mySide: 'home' | 'away'; home: TeamMeta; away: TeamMeta; initial: Snapshot;
-  advanceAction: (fixtureId: string, target: number) => Promise<Snapshot | null>;
+  fixtureId: string; mySide: 'home' | 'away'; hvh: boolean; home: TeamMeta; away: TeamMeta; initial: Snapshot;
+  advanceAction: (fixtureId: string) => Promise<Snapshot | null>;
   commandAction: (fixtureId: string, outId: string, inId: string) => Promise<{ ok: boolean; error?: string }>;
   finalizeAction: (fixtureId: string) => Promise<{ ok: boolean }>;
+  controlAction: (fixtureId: string, rate?: number, paused?: boolean) => Promise<{ ok: boolean }>;
 }) {
   const router = useRouter();
   const [snap, setSnap] = useState<Snapshot>(initial);
@@ -64,24 +66,36 @@ export default function LiveMatch({
   const [subErr, setSubErr] = useState<string | null>(null);
   const [subPending, setSubPending] = useState(false);
 
-  const targetRef = useRef(initial.minute);
   const busy = useRef(false);
-  const playingRef = useRef(true);
-  useEffect(() => { playingRef.current = playing; }, [playing]);
-  const done = snap.period === 'FULL';
+  const done = snap.period === 'FULL' || snap.status === 'COMPLETED';
 
-  // Часы: раз в 800мс просим сервер продвинуть матч до целевой минуты (authoritative)
+  const pump = async () => {
+    if (busy.current) return;
+    busy.current = true;
+    try { const s = await advanceAction(fixtureId); if (s) setSnap(s); }
+    finally { busy.current = false; }
+  };
+
+  // Часы: раз в 800мс просим сервер продвинуть матч ПО СЕРВЕРНОМУ ВРЕМЕНИ.
+  // Число клиентов/вкладок не влияет на скорость — сервер считает от elapsed.
   useEffect(() => {
     if (done) return;
-    const t = setInterval(async () => {
-      if (!playingRef.current || busy.current) return;
-      targetRef.current = Math.min(90, targetRef.current + speed);
-      busy.current = true;
-      try { const s = await advanceAction(fixtureId, targetRef.current); if (s) setSnap(s); }
-      finally { busy.current = false; }
-    }, 800);
+    const t = setInterval(() => { void pump(); }, 800);
+    void pump();
     return () => clearInterval(t);
-  }, [fixtureId, speed, advanceAction, done]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fixtureId, done]);
+
+  // Realtime: изменение сессии (гол/замена/соперник/финал) → немедленный re-fetch.
+  useEffect(() => {
+    if (done) return;
+    const sb = createClient();
+    const ch = sb.channel(`session-${fixtureId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'match_sessions', filter: `fixture_id=eq.${fixtureId}` }, () => { void pump(); })
+      .subscribe();
+    return () => { sb.removeChannel(ch); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fixtureId, done]);
 
   // Лёгкое «дыхание» расстановки
   useEffect(() => { if (done) return; const t = setInterval(() => setTick((x) => x + 1), 900); return () => clearInterval(t); }, [done]);
@@ -99,8 +113,7 @@ export default function LiveMatch({
     setSubPending(false);
     if (!res.ok) { setSubErr(res.error ?? 'Не удалось.'); return; }
     setSelOut(null); setSelIn(null); setSubOpen(false);
-    // подтянуть состояние (замена применится на ближайшем шаге)
-    const s = await advanceAction(fixtureId, targetRef.current); if (s) setSnap(s);
+    await pump(); // подтянуть состояние (замена применится на ближайшем шаге)
   }
   async function toReport() {
     setFinalizing(true);
@@ -126,11 +139,15 @@ export default function LiveMatch({
         </div>
         {!done && (
           <div className="flex items-center gap-1.5 shrink-0 ml-1">
-            <button onClick={() => setPlaying((p) => !p)} className="btn btn-secondary btn-sm px-2">{playing ? <Pause size={15} /> : <Play size={15} />}</button>
-            <div className="flex gap-0.5 p-0.5 rounded-[var(--radius-sm)] bg-[var(--surface)] border border-[var(--border)]">
-              {[1, 2, 4].map((s) => <button key={s} onClick={() => setSpeed(s)} className={`px-2 h-7 rounded-[6px] text-xs font-semibold ${speed === s ? 'bg-[var(--accent)] text-[var(--accent-ink)]' : 'text-[var(--text-secondary)]'}`}>{s}x</button>)}
-            </div>
-            <button onClick={() => { setPlaying(false); setSubErr(null); setSubOpen(true); }} disabled={mine.subsUsed >= 5}
+            {!hvh && (
+              <>
+                <button onClick={() => { const np = playing; setPlaying(!np); void controlAction(fixtureId, undefined, np); }} className="btn btn-secondary btn-sm px-2">{playing ? <Pause size={15} /> : <Play size={15} />}</button>
+                <div className="flex gap-0.5 p-0.5 rounded-[var(--radius-sm)] bg-[var(--surface)] border border-[var(--border)]">
+                  {[1, 2, 4].map((s) => <button key={s} onClick={() => { setSpeed(s); void controlAction(fixtureId, s); }} className={`px-2 h-7 rounded-[6px] text-xs font-semibold ${speed === s ? 'bg-[var(--accent)] text-[var(--accent-ink)]' : 'text-[var(--text-secondary)]'}`}>{s}x</button>)}
+                </div>
+              </>
+            )}
+            <button onClick={() => { setSubErr(null); setSubOpen(true); }} disabled={mine.subsUsed >= 5}
               className="btn btn-secondary btn-sm px-2 whitespace-nowrap"><ArrowLeftRight size={14} /> Замены {mine.subsUsed}/5</button>
           </div>
         )}

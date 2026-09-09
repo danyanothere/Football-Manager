@@ -41,11 +41,24 @@ export type MatchEngineState = {
   minute: number;             // последняя сыгранная минута (1..90)
   inStoppage: boolean; stoppageElapsed: number; stoppageTarget: number;
   rngCounter: number;
+  rate: number;               // игровых минут в реальную секунду (скорость)
+  carry: number;              // накопленная дробная часть шага (плавность/точность)
+  paused: boolean;            // пауза (только Human-vs-Bot)
   home: SideState; away: SideState;
   scoreHome: number; scoreAway: number;
   possession: 'home' | 'away'; ballCarrierId: string | null;
   events: MatchEvent[];
 };
+
+// Сколько шагов (игровых минут) продвинуть за elapsed реальных секунд.
+// Прогресс зависит ТОЛЬКО от серверного времени и скорости, НЕ от числа вызовов:
+// после advance last_advanced_at обновляется → следующий одновременный вызов
+// видит elapsed≈0 и добавляет 0 шагов. Значит N клиентов не ускоряют матч.
+export function stepsForElapsed(elapsedSec: number, rate: number, carry: number): { steps: number; carry: number } {
+  const total = Math.max(0, elapsedSec) * rate + carry;
+  const steps = Math.max(0, Math.floor(total));
+  return { steps: Math.min(steps, 200), carry: total - steps }; // 200 — потолок «догоняния» за один вызов
+}
 
 // ---- Детерминированный PRNG: чистая функция (seed, counter) ----
 function rand(s: MatchEngineState): number {
@@ -108,6 +121,7 @@ export function createMatchState(fixtureId: string, seed: number, home: EngineTe
   const s: MatchEngineState = {
     fixtureId, seed, version: 1, period: 'FIRST', minute: 0,
     inStoppage: false, stoppageElapsed: 0, stoppageTarget: 0, rngCounter: 0,
+    rate: 1.0, carry: 0, paused: false,
     home: toSide(home), away: toSide(away), scoreHome: 0, scoreAway: 0,
     possession: 'home', ballCarrierId: null, events: [],
   };

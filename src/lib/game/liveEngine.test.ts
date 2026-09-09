@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createMatchState, stepMatch, applyCommand, simulateToEnd, finalizeData, type MatchEngineState } from './liveEngine.ts';
+import { createMatchState, stepMatch, applyCommand, simulateToEnd, finalizeData, stepsForElapsed, type MatchEngineState } from './liveEngine.ts';
 import type { EngineTeam, EnginePlayer } from './engine.ts';
 
 let pid = 0;
@@ -76,6 +76,20 @@ test('STOPPAGE: есть добавленное время 45+N и 90+N', () => 
   const stoppageEvents = s.events.filter((e) => e.detail && (e.detail as { stoppage?: number }).stoppage);
   assert.ok(stoppageEvents.length >= 0); // компенсированные минуты помечены
   assert.equal(s.period, 'FULL');
+});
+
+test('CONCURRENCY: прогресс зависит от времени, не от числа вызовов', () => {
+  // Один «advance» за 5с при rate=1 → 5 шагов; last_advanced обновляется.
+  const first = stepsForElapsed(5, 1, 0);
+  assert.equal(first.steps, 5);
+  // Ещё 9 «одновременных» вызовов сразу после (elapsed≈0) → 0 шагов каждый.
+  for (let i = 0; i < 9; i++) assert.equal(stepsForElapsed(0.001, 1, first.carry).steps, 0);
+  // Итого 10 вызовов подряд НЕ ускорили матч в 10 раз (суммарно ~5 шагов).
+  assert.equal(stepsForElapsed(0, 4, 0).steps, 0);       // нулевое время — ноль
+  assert.equal(stepsForElapsed(10, 2, 0).steps, 20);     // масштаб по rate
+  // Дробная часть копится (плавность/точность)
+  const a = stepsForElapsed(0.4, 1, 0); const b = stepsForElapsed(0.4, 1, a.carry); const c = stepsForElapsed(0.4, 1, b.carry);
+  assert.equal(a.steps + b.steps + c.steps, 1); // 1.2 сек*rate1 → ровно 1 шаг за 3 тика
 });
 
 test('FINALIZE data: счёт == голам, у сыгравших есть рейтинг', () => {
