@@ -9,7 +9,7 @@ import { ensureSeason, createBotClub, generateSchedule } from '@/lib/game/league
 import { ensureAutoSubmission, submitHumanLineup } from '@/lib/game/submissions';
 import { resolveFixture, recordView, ensureSimulated, tryPublish } from '@/lib/game/orchestrator';
 import { applyLiveSub } from '@/lib/game/runMatch';
-import { createSession, advanceSession, commandSub, finalizeSession, setLiveControl, type LiveSnapshot } from '@/lib/game/matchSession';
+import { createSession, advanceSession, commandSubs, finalizeSession, setLiveControl, type LiveSnapshot } from '@/lib/game/matchSession';
 import { applyTransaction } from '@/lib/game/finance';
 import { SEASON_SPONSOR_REWARD } from '@/lib/game/economy';
 import { LC } from '@/lib/game/lifecycle';
@@ -83,12 +83,14 @@ export async function liveControl(fixtureId: string, rate?: number, paused?: boo
   return { ok };
 }
 
-// LIVE: команда замены (только своей команды).
-export async function liveCommand(fixtureId: string, outId: string, inId: string): Promise<{ ok: boolean; error?: string }> {
+// LIVE: замены своей команды — одна или сразу несколько (атомарно).
+export async function liveCommands(
+  fixtureId: string, pairs: { outId: string; inId: string }[],
+): Promise<{ ok: boolean; error?: string; snapshot?: LiveSnapshot }> {
   const { clubId } = await requireClub();
   const admin = createAdminClient();
   await assertParticipant(admin, fixtureId, clubId);
-  return commandSub(admin, fixtureId, clubId, outId, inId);
+  return commandSubs(admin, fixtureId, clubId, pairs.slice(0, 5));
 }
 
 // LIVE: финализация (ровно раз) → отчёт.

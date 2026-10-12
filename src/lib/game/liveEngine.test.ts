@@ -99,3 +99,32 @@ test('FINALIZE data: счёт == голам, у сыгравших есть ре
   assert.equal(d.homeScore, goalsH);
   for (const id in d.contributions) assert.ok(d.ratings[id] >= 1 && d.ratings[id] <= 10);
 });
+
+test('НЕСКОЛЬКО ЗАМЕН сразу: обе применяются на ближайшей минуте, дубли и лимит отклоняются', () => {
+  const s = fresh(61);
+  for (let i = 0; i < 50; i++) stepMatch(s);
+  const field = s.home.players.filter((p) => p.onField && p.position !== 'GK');
+  const bench = s.home.players.filter((p) => !p.onField);
+  assert.equal(applyCommand(s, { type: 'SUBSTITUTE', clubId: 'H', outId: field[0].id, inId: bench[0].id }).ok, true);
+  assert.equal(applyCommand(s, { type: 'SUBSTITUTE', clubId: 'H', outId: field[1].id, inId: bench[1].id }).ok, true);
+  // тот же уходящий или тот же выходящий — отказ
+  assert.equal(applyCommand(s, { type: 'SUBSTITUTE', clubId: 'H', outId: field[0].id, inId: bench[2].id }).ok, false);
+  assert.equal(applyCommand(s, { type: 'SUBSTITUTE', clubId: 'H', outId: field[2].id, inId: bench[1].id }).ok, false);
+  stepMatch(s);
+  assert.equal(s.home.subsUsed, 2);
+  for (const id of [bench[0].id, bench[1].id]) assert.equal(s.home.players.find((p) => p.id === id)!.onField, true);
+  for (const id of [field[0].id, field[1].id]) assert.equal(s.home.players.find((p) => p.id === id)!.onField, false);
+  assert.equal(s.home.pendingSubs.length, 0);
+});
+
+test('СТАРАЯ СЕССИЯ с одиночным pendingSub по-прежнему применяется', () => {
+  const s = fresh(62);
+  for (let i = 0; i < 20; i++) stepMatch(s);
+  const out = s.home.players.find((p) => p.onField && p.position === 'FWD')!;
+  const inn = s.home.players.find((p) => !p.onField)!;
+  const legacy = JSON.parse(JSON.stringify(s)) as MatchEngineState & { home: { pendingSub?: unknown } };
+  delete (legacy.home as { pendingSubs?: unknown }).pendingSubs;
+  legacy.home.pendingSub = { outId: out.id, inId: inn.id };
+  stepMatch(legacy);
+  assert.equal(legacy.home.players.find((p) => p.id === inn.id)!.onField, true);
+});

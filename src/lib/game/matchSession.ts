@@ -5,7 +5,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { loadSubmissions, buildTeamFromSubmission, buildLineupSnapshot, publishFixture, persistMatchEvents } from './runMatch';
-import { createMatchState, stepMatch, applyCommand, simulateToEnd, finalizeData, startingEleven, stepsForElapsed, type MatchEngineState } from './liveEngine';
+import { createMatchState, stepMatch, applyCommand, pendingOf, simulateToEnd, finalizeData, startingEleven, stepsForElapsed, type MatchEngineState } from './liveEngine';
 import { LC } from './lifecycle';
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -13,22 +13,28 @@ type Admin = ReturnType<typeof createAdminClient>;
 export type LiveSnapshot = {
   minute: number; period: string; inStoppage: boolean; stoppageMin: number;
   scoreHome: number; scoreAway: number; status: string;
-  home: { subsUsed: number; onField: PanelP[]; bench: PanelP[] };
-  away: { subsUsed: number; onField: PanelP[]; bench: PanelP[] };
+  home: SidePanel;
+  away: SidePanel;
   events: { minute: number; type: string; clubId: string | null; playerId: string | null; text: string; stoppage?: number }[];
 };
-type PanelP = { id: string; name: string; pos: string; stamina: number; rating: number };
+type PanelP = { id: string; name: string; pos: string; stamina: number; rating: number; injured: boolean; yellow: number };
+// pending — замены, отправленные менеджером и ждущие ближайшей игровой минуты.
+type SidePanel = { subsUsed: number; onField: PanelP[]; bench: PanelP[]; pending: { outId: string; inId: string }[] };
 
+// На поле — все не удалённые, ВКЛЮЧАЯ травмированных (их нужно видеть и менять);
+// в запасе — только здоровые (травмированный выйти не может).
 function panel(players: MatchEngineState['home']['players'], onField: boolean): PanelP[] {
-  return players.filter((p) => p.onField === onField && !p.injured && !p.red)
-    .map((p) => ({ id: p.id, name: p.name.split(' ').slice(-1)[0] || p.name, pos: p.detail, stamina: Math.round(p.stamina), rating: Math.round(p.rating * 10) / 10 }));
+  return players.filter((p) => p.onField === onField && !p.red && (onField || !p.injured))
+    .map((p) => ({ id: p.id, name: p.name.split(' ').slice(-1)[0] || p.name, pos: p.detail, stamina: Math.round(p.stamina), rating: Math.round(p.rating * 10) / 10, injured: p.injured, yellow: p.yellow }));
 }
+const sidePanel = (side: MatchEngineState['home']): SidePanel =>
+  ({ subsUsed: side.subsUsed, onField: panel(side.players, true), bench: panel(side.players, false), pending: pendingOf(side) });
 function snapshot(st: MatchEngineState, status: string): LiveSnapshot {
   return {
     minute: st.minute, period: st.period, inStoppage: st.inStoppage, stoppageMin: st.inStoppage ? st.stoppageElapsed : 0,
     scoreHome: st.scoreHome, scoreAway: st.scoreAway, status,
-    home: { subsUsed: st.home.subsUsed, onField: panel(st.home.players, true), bench: panel(st.home.players, false) },
-    away: { subsUsed: st.away.subsUsed, onField: panel(st.away.players, true), bench: panel(st.away.players, false) },
+    home: sidePanel(st.home),
+    away: sidePanel(st.away),
     events: st.events.map((e) => ({ minute: e.minute, type: e.type, clubId: e.clubId ?? null, playerId: e.playerId ?? null, text: e.text, stoppage: (e.detail as { stoppage?: number })?.stoppage })),
   };
 }
@@ -98,13 +104,12 @@ export async function advanceSession(admin: Admin, fixtureId: string): Promise<L
 
 // Скорость (HvB) / пауза (HvB). Для HvH управление скоростью/паузой запрещено.
 export async function setLiveControl(admin: Admin, fixtureId: string, opts: { rate?: number; paused?: boolean }): Promise<boolean> {
-  const { data: sess } = await admin.from('match_sessions').select('engine_state, status').eq('fixture_id', fixtureId).maybeSingle();
-  if (!sess || sess.status !== 'LIVE') return false;
-  const st = sess.engine_state as MatchEngineState;
-  if (opts.rate != null) st.rate = Math.max(0.25, Math.min(6, opts.rate));
-  if (opts.paused != null) st.paused = opts.paused;
-  await admin.from('match_sessions').update({ engine_state: st, updated_at: new Date().toISOString() }).eq('fixture_id', fixtureId);
-  return true;
+  const res = await mutateSession(admin, fixtureId, (st) => {
+    if (opts.rate != null) st.rate = Math.max(0.25, Math.min(6, opts.rate));
+    if (opts.paused != null) st.paused = opts.paused;
+    return { ok: true };
+  });
+  return res.ok;
 }
 
 // Cron: доиграть/финализировать зависшие сессии (FULL или брошенные людьми).
@@ -118,15 +123,55 @@ export async function sweepLiveSessions(admin: Admin, staleSec = 120) {
   }
 }
 
-// Команда менеджера: подготовить замену (применится на следующем шаге).
-export async function commandSub(admin: Admin, fixtureId: string, clubId: string, outId: string, inId: string): Promise<{ ok: boolean; error?: string }> {
-  const { data: sess } = await admin.from('match_sessions').select('engine_state, status').eq('fixture_id', fixtureId).maybeSingle();
-  if (!sess || sess.status !== 'LIVE') return { ok: false, error: 'Матч не идёт.' };
-  const st = sess.engine_state as MatchEngineState;
-  const res = applyCommand(st, { type: 'SUBSTITUTE', clubId, outId, inId });
-  if (!res.ok) return res;
-  await admin.from('match_sessions').update({ engine_state: st, updated_at: new Date().toISOString() }).eq('fixture_id', fixtureId);
-  return { ok: true };
+// Изменить состояние LIVE-сессии под той же блокировкой, что и тик матча
+// (processing_token). Без неё тик, прочитавший состояние раньше, сохранил бы его
+// поверх и команда (замена, пауза, скорость) молча пропала бы.
+// mutate меняет копию состояния; при ошибке ничего не сохраняется.
+async function mutateSession(
+  admin: Admin, fixtureId: string, mutate: (st: MatchEngineState) => { ok: boolean; error?: string },
+): Promise<{ ok: boolean; error?: string; state?: MatchEngineState }> {
+  const token = randomUUID();
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const nowIso = new Date().toISOString();
+    const { data: locked } = await admin.from('match_sessions')
+      .update({ processing_token: token, processing_until: new Date(Date.now() + 10_000).toISOString() })
+      .eq('fixture_id', fixtureId).eq('status', 'LIVE')
+      .or(`processing_token.is.null,processing_until.lt.${nowIso}`)
+      .select('engine_state').maybeSingle();
+    if (!locked) {
+      const { data: cur } = await admin.from('match_sessions').select('status').eq('fixture_id', fixtureId).maybeSingle();
+      if (!cur || cur.status !== 'LIVE') return { ok: false, error: 'Матч не идёт.' };
+      await new Promise((r) => setTimeout(r, 120)); // блокировку держит тик — подождать
+      continue;
+    }
+    const draft = structuredClone(locked.engine_state as MatchEngineState);
+    const res = mutate(draft);
+    await admin.from('match_sessions').update(res.ok
+      ? { engine_state: draft, processing_token: null, processing_until: null, updated_at: new Date().toISOString() }
+      : { processing_token: null, processing_until: null })
+      .eq('fixture_id', fixtureId).eq('processing_token', token);
+    return res.ok ? { ok: true, state: draft } : res;
+  }
+  return { ok: false, error: 'Сервер занят, попробуйте ещё раз.' };
+}
+
+// Команды менеджера: поставить в очередь одну или несколько замен (атомарно — все или ни одной).
+export async function commandSubs(
+  admin: Admin, fixtureId: string, clubId: string, pairs: { outId: string; inId: string }[],
+): Promise<{ ok: boolean; error?: string; snapshot?: LiveSnapshot }> {
+  if (!pairs.length) return { ok: false, error: 'Не выбрано ни одной замены.' };
+  const res = await mutateSession(admin, fixtureId, (st) => {
+    for (const pr of pairs) {
+      const r = applyCommand(st, { type: 'SUBSTITUTE', clubId, outId: pr.outId, inId: pr.inId });
+      if (!r.ok) return r;
+    }
+    return { ok: true };
+  });
+  return res.ok ? { ok: true, snapshot: snapshot(res.state!, 'LIVE') } : { ok: false, error: res.error };
+}
+
+export async function commandSub(admin: Admin, fixtureId: string, clubId: string, outId: string, inId: string) {
+  return commandSubs(admin, fixtureId, clubId, [{ outId, inId }]);
 }
 
 // Финализация: ровно раз. Досчитываем до конца (если надо), пишем результат и

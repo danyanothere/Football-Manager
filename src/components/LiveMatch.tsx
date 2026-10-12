@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Play, Pause, ArrowLeftRight, Goal, Square, HeartPulse, Flag, CornerUpRight, ShieldAlert, Clock, Target, Loader, type LucideIcon } from 'lucide-react';
+import { Play, Pause, ArrowLeftRight, Goal, Square, HeartPulse, Flag, CornerUpRight, ShieldAlert, Clock, Target, Loader, BriefcaseMedical, type LucideIcon } from 'lucide-react';
 import MatchField, { type RevealState } from './MatchField';
+import SubstitutionPanel, { type SidePanel, type SubPlayer } from './SubstitutionPanel';
 import { ClubBadge } from './ui';
 import { createClient } from '@/lib/supabase/client';
 
@@ -11,11 +12,11 @@ import { createClient } from '@/lib/supabase/client';
 const seedFrom = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
 
 type TeamMeta = { name: string; short: string; color: string; textColor: string; ovr: number | null };
-type PanelP = { id: string; name: string; pos: string; stamina: number; rating: number };
+type PanelP = SubPlayer & { rating: number };
 type Snapshot = {
   minute: number; period: string; inStoppage: boolean; stoppageMin: number; scoreHome: number; scoreAway: number; status: string;
-  home: { subsUsed: number; onField: PanelP[]; bench: PanelP[] };
-  away: { subsUsed: number; onField: PanelP[]; bench: PanelP[] };
+  home: SidePanel & { onField: PanelP[]; bench: PanelP[] };
+  away: SidePanel & { onField: PanelP[]; bench: PanelP[] };
   events: { minute: number; type: string; clubId: string | null; playerId: string | null; text: string; stoppage?: number }[];
 };
 
@@ -26,14 +27,12 @@ const EVENT_META: Record<string, { Icon: LucideIcon; color: string; fill?: boole
   foul: { Icon: ShieldAlert, color: 'var(--text-muted)' }, corner: { Icon: CornerUpRight, color: 'var(--text-secondary)' }, stoppage: { Icon: Clock, color: 'var(--text-muted)' },
 };
 const FEED = ['goal', 'yellow_card', 'red_card', 'injury', 'substitution', 'offside', 'foul', 'corner', 'stoppage'];
-const fitColor = (f: number) => f >= 75 ? 'var(--accent)' : f >= 55 ? 'var(--text-secondary)' : f >= 40 ? '#f2b84b' : 'var(--red)';
-const surname = (n: string) => n.trim().split(/\s+/).slice(-1)[0] || n;
 
 export default function LiveMatch({
   fixtureId, homeClubId, mySide, hvh, home, away, initial, commandAction, finalizeAction, controlAction,
 }: {
   fixtureId: string; homeClubId: string; mySide: 'home' | 'away'; hvh: boolean; home: TeamMeta; away: TeamMeta; initial: Snapshot;
-  commandAction: (fixtureId: string, outId: string, inId: string) => Promise<{ ok: boolean; error?: string }>;
+  commandAction: (fixtureId: string, pairs: { outId: string; inId: string }[]) => Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }>;
   finalizeAction: (fixtureId: string) => Promise<{ ok: boolean }>;
   controlAction: (fixtureId: string, rate?: number, paused?: boolean) => Promise<{ ok: boolean }>;
 }) {
@@ -44,10 +43,6 @@ export default function LiveMatch({
   const [finalizing, setFinalizing] = useState(false);
   const [reveal, setReveal] = useState<RevealState | null>(null);
   const [subOpen, setSubOpen] = useState(false);
-  const [selOut, setSelOut] = useState<string | null>(null);
-  const [selIn, setSelIn] = useState<string | null>(null);
-  const [subErr, setSubErr] = useState<string | null>(null);
-  const [subPending, setSubPending] = useState(false);
 
   const busy = useRef(false);
   const done = snap.period === 'FULL' || snap.status === 'COMPLETED';
@@ -103,14 +98,14 @@ export default function LiveMatch({
   const toFP = (arr: PanelP[]) => arr.map((p) => ({ id: p.id, name: p.name, pos: p.pos, stamina: p.stamina }));
   const feed = (done ? snap.events : reveal?.revealed ?? []).filter((e) => FEED.includes(e.type));
 
-  async function confirmSub() {
-    if (!selOut || !selIn) return;
-    setSubPending(true); setSubErr(null);
-    const res = await commandAction(fixtureId, selOut, selIn);
-    setSubPending(false);
-    if (!res.ok) { setSubErr(res.error ?? 'Не удалось.'); return; }
-    setSelOut(null); setSelIn(null); setSubOpen(false);
-    await pump(); // подтянуть состояние (замена применится на ближайшем шаге)
+  // Травмированные мои игроки, для которых ещё не запланирована замена.
+  const injuredMine = mine.onField.filter((p) => p.injured && !(mine.pending ?? []).some((q) => q.outId === p.id));
+  const subsLeft = 5 - mine.subsUsed - (mine.pending?.length ?? 0);
+
+  async function confirmSubs(pairs: { outId: string; inId: string }[]) {
+    const res = await commandAction(fixtureId, pairs);
+    if (res.ok && res.snapshot) setSnap(res.snapshot); // сразу показать «ждут ближайшей минуты»
+    return res;
   }
   async function toReport() {
     setFinalizing(true);
@@ -144,11 +139,23 @@ export default function LiveMatch({
                 </div>
               </>
             )}
-            <button onClick={() => { setSubErr(null); setSubOpen(true); }} disabled={mine.subsUsed >= 5}
-              className="btn btn-secondary btn-sm px-2 whitespace-nowrap"><ArrowLeftRight size={14} /> Замены {mine.subsUsed}/5</button>
+            <button onClick={() => setSubOpen(true)} disabled={subsLeft <= 0}
+              className="btn btn-secondary btn-sm px-2 whitespace-nowrap relative">
+              <ArrowLeftRight size={14} /> Замены {mine.subsUsed}/5
+              {injuredMine.length > 0 && <BriefcaseMedical size={14} className="text-[var(--red)]" aria-label="Есть травмированный игрок" />}
+            </button>
           </div>
         )}
       </div>
+
+      {/* Травма у моего игрока — подсказка сделать замену */}
+      {!done && injuredMine.length > 0 && subsLeft > 0 && (
+        <div className="flex items-center gap-3 mb-3 rounded-[var(--radius-md)] border border-red-500/40 px-3 py-2 text-sm" style={{ background: 'rgba(239,68,68,0.10)' }}>
+          <BriefcaseMedical size={16} className="text-[var(--red)] shrink-0" />
+          <span className="flex-1">Травма: <b>{injuredMine.map((p) => p.name).join(', ')}</b> — игрок не восстановится до конца матча, нужна замена.</span>
+          <button onClick={() => setSubOpen(true)} className="btn btn-secondary btn-sm">Заменить</button>
+        </div>
+      )}
 
       {/* Поле + лента */}
       <div className="grid lg:grid-cols-[1fr_340px] gap-3 items-stretch">
@@ -190,36 +197,7 @@ export default function LiveMatch({
       </div>
 
       {/* Панель замен (моя команда) */}
-      {subOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setSubOpen(false)}>
-          <div className="w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] p-5 max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-3"><h3 className="flex items-center gap-2"><ArrowLeftRight size={16} className="text-[var(--accent)]" /> Замена</h3><span className="eyebrow">{mine.subsUsed}/5</span></div>
-            <div className="eyebrow mb-1.5">Основа — кого убрать</div>
-            <div className="grid grid-cols-2 gap-1.5 mb-3">
-              {mine.onField.map((p) => (
-                <button key={p.id} onClick={() => setSelOut(selOut === p.id ? null : p.id)} className={`flex items-center gap-2 rounded-[var(--radius-sm)] border px-2.5 py-1.5 text-left text-sm ${selOut === p.id ? 'border-[var(--accent-border)]' : 'border-[var(--border)] hover:bg-[var(--surface-hover)]'}`} style={selOut === p.id ? { background: 'var(--accent-soft)' } : undefined}>
-                  <span className="eyebrow text-[10px] w-8">{p.pos}</span><span className="flex-1 truncate">{surname(p.name)}</span>
-                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: fitColor(p.stamina) }} /><span className="tabular text-[11px]" style={{ color: fitColor(p.stamina) }}>{p.stamina}</span>
-                </button>
-              ))}
-            </div>
-            <div className="eyebrow mb-1.5">Запас — кого выпустить</div>
-            <div className="grid grid-cols-2 gap-1.5 mb-4">
-              {mine.bench.length === 0 ? <p className="text-xs text-[var(--text-muted)] col-span-2">Нет доступных.</p> : mine.bench.map((p) => (
-                <button key={p.id} onClick={() => setSelIn(selIn === p.id ? null : p.id)} className={`flex items-center gap-2 rounded-[var(--radius-sm)] border px-2.5 py-1.5 text-left text-sm ${selIn === p.id ? 'border-[var(--accent-border)]' : 'border-[var(--border)] hover:bg-[var(--surface-hover)]'}`} style={selIn === p.id ? { background: 'var(--accent-soft)' } : undefined}>
-                  <span className="eyebrow text-[10px] w-8">{p.pos}</span><span className="flex-1 truncate">{surname(p.name)}</span>
-                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: fitColor(p.stamina) }} /><span className="tabular text-[11px]" style={{ color: fitColor(p.stamina) }}>{p.stamina}</span>
-                </button>
-              ))}
-            </div>
-            {subErr && <div className="text-sm text-[var(--red)] mb-2">{subErr}</div>}
-            <div className="flex gap-2">
-              <button onClick={() => setSubOpen(false)} className="btn btn-secondary flex-1 justify-center">Закрыть</button>
-              <button onClick={confirmSub} disabled={!selOut || !selIn || subPending || mine.subsUsed >= 5} className="btn btn-primary flex-1 justify-center">{subPending ? 'Замена…' : 'Подтвердить'}</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {subOpen && !done && <SubstitutionPanel side={mine} onConfirm={confirmSubs} onClose={() => setSubOpen(false)} />}
     </div>
   );
 }

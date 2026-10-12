@@ -32,7 +32,9 @@ export type SideState = {
   clubId: string; name: string; style: TacticStyle;
   defensiveLine: number; tempo: number; aggression: number;
   players: LivePlayer[];
-  subsUsed: number; subRules: SubRule[]; pendingSub: { outId: string; inId: string } | null;
+  subsUsed: number; subRules: SubRule[];
+  pendingSubs: { outId: string; inId: string }[];   // очередь ручных замен (применяются на ближайшей минуте)
+  pendingSub?: { outId: string; inId: string } | null; // устаревшее поле: читается у старых сохранённых сессий
   stats: TeamMatchStats; possSum: number;
 };
 
@@ -113,7 +115,7 @@ function toSide(t: EngineTeam): SideState {
   return {
     clubId: t.clubId, name: t.name, style: t.style, defensiveLine: t.defensiveLine, tempo: t.tempo, aggression: t.aggression,
     players: [...t.starters.map((p) => toLive(p, true)), ...t.bench.map((p) => toLive(p, false))],
-    subsUsed: 0, subRules: t.subRules, pendingSub: null,
+    subsUsed: 0, subRules: t.subRules, pendingSubs: [],
     stats: { possession: 0, shots: 0, onTarget: 0, corners: 0, fouls: 0, offsides: 0, yellow: 0, red: 0 }, possSum: 0,
   };
 }
@@ -131,17 +133,26 @@ export function createMatchState(fixtureId: string, seed: number, home: EngineTe
 }
 
 // ---- Команда менеджера: подготовить замену (применится на следующем шаге) ----
+// Очередь замен стороны (с учётом старого одиночного поля из ранее сохранённых сессий).
+export function pendingOf(side: SideState): { outId: string; inId: string }[] {
+  return [...(side.pendingSubs ?? []), ...(side.pendingSub ? [side.pendingSub] : [])];
+}
+
 export function applyCommand(s: MatchEngineState, cmd: { type: 'SUBSTITUTE'; clubId: string; outId: string; inId: string }): { ok: boolean; error?: string } {
   if (s.period === 'FULL') return { ok: false, error: 'Матч завершён.' };
   const side = s.home.clubId === cmd.clubId ? s.home : s.away.clubId === cmd.clubId ? s.away : null;
   if (!side) return { ok: false, error: 'Клуб не участвует.' };
-  if (side.subsUsed >= MAX_SUBSTITUTIONS) return { ok: false, error: 'Лимит замен исчерпан.' };
+  const queue = pendingOf(side);
+  if (side.subsUsed + queue.length >= MAX_SUBSTITUTIONS) return { ok: false, error: 'Лимит замен исчерпан.' };
+  if (queue.some((q) => q.outId === cmd.outId)) return { ok: false, error: 'Этот игрок уже уходит на замену.' };
+  if (queue.some((q) => q.inId === cmd.inId)) return { ok: false, error: 'Этот запасной уже выходит на замену.' };
   const out = side.players.find((p) => p.id === cmd.outId && p.onField && !p.red);
   const inn = side.players.find((p) => p.id === cmd.inId && !p.onField && !p.injured);
   if (!out) return { ok: false, error: 'Игрок не на поле.' };
   if (!inn) return { ok: false, error: 'Игрок недоступен на замену.' };
   if (cmd.outId === cmd.inId) return { ok: false, error: 'Нельзя заменить на самого себя.' };
-  side.pendingSub = { outId: cmd.outId, inId: cmd.inId };
+  side.pendingSubs = [...queue, { outId: cmd.outId, inId: cmd.inId }];
+  side.pendingSub = null;
   return { ok: true };
 }
 
@@ -193,7 +204,8 @@ export function stepMatch(s: MatchEngineState): MatchEvent[] {
   // Отложенные ручные замены — применяем в начале минуты (ближайшая остановка)
   const applyMinute = s.inStoppage ? cap : s.minute + 1;
   for (const side of [s.home, s.away]) {
-    if (side.pendingSub) { doSub(s, side, side.pendingSub.outId, side.pendingSub.inId, applyMinute, true); side.pendingSub = null; }
+    for (const q of pendingOf(side)) doSub(s, side, q.outId, q.inId, applyMinute, true);
+    side.pendingSubs = []; side.pendingSub = null;
   }
 
   let minute: number, stoppageIdx = 0;
@@ -351,7 +363,7 @@ export function simulateToEnd(s: MatchEngineState, scheduled: { minute: number; 
     for (const sub of scheduled) {
       if (sub.minute !== nextMin) continue;
       const side = s.home.clubId === sub.clubId ? s.home : s.away.clubId === sub.clubId ? s.away : null;
-      if (side && !side.pendingSub) applyCommand(s, { type: 'SUBSTITUTE', clubId: sub.clubId, outId: sub.outId, inId: sub.inId });
+      if (side) applyCommand(s, { type: 'SUBSTITUTE', clubId: sub.clubId, outId: sub.outId, inId: sub.inId });
     }
     stepMatch(s);
   }

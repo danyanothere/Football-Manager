@@ -59,9 +59,12 @@ export default function MatchField({
     const s = sim.current;
     if (paused || !s) return;
     const ctx = { speed, homeRight, rng: rng.current };
-    // Клок: догоняем authoritative. Если далеко позади — resync (быстрая перемотка).
+    // Клок поля идёт со скоростью сервера (speed игровых минут в секунду) и
+    // держится в пределах ~1 минуты позади него: этот буфер нужен, чтобы гол
+    // показывался после анимации удара. Отставание сверх буфера догоняется плавно
+    // (раньше часы шли вдвое медленнее и лента отставала на ~6 минут).
     const behind = targetMinute - playMin.current;
-    const gpm = 0.5 * speed + (behind > 6 ? behind * 0.6 : 0); // игровых минут в секунду
+    const gpm = speed + Math.max(0, behind - 1) * 1.5; // игровых минут в секунду
     playMin.current = Math.min(targetMinute, playMin.current + gpm * dt);
     const pm = playMin.current;
 
