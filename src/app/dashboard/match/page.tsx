@@ -67,18 +67,18 @@ export default async function MatchLobby() {
   const { data: club } = await supabase.from('clubs').select('*').eq('owner_id', user.id).maybeSingle();
   if (!club) redirect('/dashboard');
 
+  // Волна 1: последние матчи, ближайший матч и данные своей команды — параллельно.
   const sel = 'id, home_score, away_score, created_at, home:home_club_id(name, short_name, primary_color, secondary_color), away:away_club_id(name, short_name, primary_color, secondary_color)';
-  const { data: recent } = await supabase
-    .from('fixtures').select(sel)
-    .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
-    .eq('status', 'finished').order('created_at', { ascending: false }).limit(8);
-
-  const { data: upcoming } = await supabase
-    .from('fixtures')
-    .select('id, scheduled_at, round, lifecycle, kind, home_ready_at, away_ready_at, home:home_club_id(id, owner_id, name, short_name, primary_color, secondary_color), away:away_club_id(id, owner_id, name, short_name, primary_color, secondary_color)')
-    .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
-    .not('lifecycle', 'in', '(published,cancelled)')
-    .order('round', { ascending: true }).order('scheduled_at', { ascending: true }).limit(1);
+  const mine = `home_club_id.eq.${club.id},away_club_id.eq.${club.id}`;
+  const [{ data: recent }, { data: upcoming }, homeMeta] = await Promise.all([
+    supabase.from('fixtures').select(sel).or(mine)
+      .eq('status', 'finished').order('created_at', { ascending: false }).limit(8),
+    supabase.from('fixtures')
+      .select('id, scheduled_at, round, lifecycle, kind, home_ready_at, away_ready_at, home:home_club_id(id, owner_id, name, short_name, primary_color, secondary_color), away:away_club_id(id, owner_id, name, short_name, primary_color, secondary_color)')
+      .or(mine).not('lifecycle', 'in', '(published,cancelled)')
+      .order('round', { ascending: true }).order('scheduled_at', { ascending: true }).limit(1),
+    teamMeta(supabase, club.id),
+  ]);
 
   const next = upcoming?.[0];
   const isHome = next ? (next.home as unknown as { id: string }).id === club.id : false;
@@ -86,28 +86,25 @@ export default async function MatchLobby() {
 
   // Кто соперник — человек или бот (единый источник: owner_id)
   const oppIsBot = nextOpp ? !nextOpp.owner_id : false;
-  const { data: oppProfile } = nextOpp?.owner_id
-    ? await supabase.from('profiles').select('username').eq('id', nextOpp.owner_id).maybeSingle()
-    : { data: null };
+  const none = Promise.resolve({ data: null });
 
-  // Подтвердил ли пользователь состав на этот матч (RLS: видно только своё)
-  const { data: mySub } = next
-    ? await supabase.from('fixture_submissions').select('id').eq('fixture_id', next.id).eq('club_id', club.id).maybeSingle()
-    : { data: null };
+  // Волна 2: всё, что зависит от ближайшего матча, — параллельно.
+  const [{ data: oppProfile }, { data: mySub }, { data: oppTactics }, oppMeta] = await Promise.all([
+    nextOpp?.owner_id ? supabase.from('profiles').select('username').eq('id', nextOpp.owner_id).maybeSingle() : none,
+    // Подтвердил ли пользователь состав на этот матч (RLS: видно только своё)
+    next ? supabase.from('fixture_submissions').select('id').eq('fixture_id', next.id).eq('club_id', club.id).maybeSingle() : none,
+    nextOpp ? supabase.from('tactics').select('style').eq('club_id', nextOpp.id).maybeSingle() : none,
+    nextOpp ? teamMeta(supabase, nextOpp.id) : Promise.resolve(null),
+  ]);
   const iSubmitted = !!mySub;
   const lifecycle = next?.lifecycle ?? null;
   const simulated = lifecycle === 'simulated_hidden';
   const ready = lifecycle === 'ready' || simulated;          // матч готов к старту
   const waitingOpponent = !!next && iSubmitted && !ready;    // ждём соперника-человека
 
-  const { data: oppTactics } = nextOpp
-    ? await supabase.from('tactics').select('style').eq('club_id', nextOpp.id).maybeSingle()
-    : { data: null };
   // Предупреждения показываем, пока пользователь ещё не зафиксировал состав
-  const warnings = next && !iSubmitted && !simulated ? await preMatchWarnings(supabase, club.id, oppTactics?.style) : [];
+  const warnings = next && !iSubmitted && !simulated ? await preMatchWarnings(supabase, club.id, (oppTactics as { style?: string } | null)?.style) : [];
 
-  const homeMeta = await teamMeta(supabase, club.id);
-  const oppMeta = nextOpp ? await teamMeta(supabase, nextOpp.id) : null;
   const metaLine = (m: { formation: string | null; ovr: number | null }) =>
     [m.formation, m.ovr != null ? `OVR ${m.ovr}` : null].filter(Boolean).join(' · ');
 

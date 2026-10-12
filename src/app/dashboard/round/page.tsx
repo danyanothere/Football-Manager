@@ -16,18 +16,35 @@ export default async function RoundPage() {
   const supabase = await createClient();
   const user = await getCurrentUser();
   if (!user) redirect('/login');
-  const { data: club } = await supabase.from('clubs').select('*').eq('owner_id', user.id).maybeSingle();
+  // Волна A: клуб и текущий сезон независимы.
+  const [{ data: club }, { data: season }] = await Promise.all([
+    supabase.from('clubs').select('*').eq('owner_id', user.id).maybeSingle(),
+    supabase.from('seasons').select('id, number').eq('is_current', true).maybeSingle(),
+  ]);
   if (!club) redirect('/dashboard');
-
-  const { data: season } = await supabase.from('seasons').select('id, number').eq('is_current', true).maybeSingle();
   if (!season) redirect('/dashboard/match');
+  const myFx = `home_club_id.eq.${club.id},away_club_id.eq.${club.id}`;
 
-  // Последний сыгранный матч пользователя → определяем тур
-  const { data: mine } = await supabase.from('fixtures')
-    .select('id, round, home_club_id, away_club_id, home_score, away_score, snapshot')
-    .eq('season_id', season.id).eq('status', 'finished')
-    .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
-    .order('round', { ascending: false }).order('created_at', { ascending: false }).limit(1);
+  // Волна B: мой последний матч, таблица, следующий соперник, финансы — параллельно.
+  const [{ data: mine }, { data: tableRows }, { data: nextUp }, { data: tx }] = await Promise.all([
+    // Последний сыгранный матч пользователя → определяем тур
+    supabase.from('fixtures')
+      .select('id, round, home_club_id, away_club_id, home_score, away_score, snapshot')
+      .eq('season_id', season.id).eq('status', 'finished').or(myFx)
+      .order('round', { ascending: false }).order('created_at', { ascending: false }).limit(1),
+    supabase.from('season_clubs')
+      .select('*, clubs(name, short_name, primary_color, secondary_color)').eq('season_id', season.id),
+    supabase.from('fixtures')
+      .select('round, home:home_club_id(id, name, short_name, primary_color, secondary_color), away:away_club_id(id, name, short_name, primary_color, secondary_color)')
+      .eq('season_id', season.id).eq('status', 'scheduled').or(myFx)
+      .order('round', { ascending: true }).order('scheduled_at', { ascending: true }).limit(1),
+    // Финансы за этот матч
+    supabase.from('transactions')
+      .select('type, amount, description, created_at').eq('club_id', club.id)
+      .in('type', ['MATCH_REWARD', 'MATCH_INCOME', 'WAGES'])
+      .order('created_at', { ascending: false }).limit(3),
+  ]);
+
   const userFx = mine?.[0];
   if (!userFx) redirect('/dashboard/match');
   const round = userFx.round;
@@ -38,12 +55,14 @@ export default async function RoundPage() {
 
   // Все матчи тура
   const fxSel = 'id, home_club_id, away_club_id, home_score, away_score, home:home_club_id(id, name, short_name, primary_color, secondary_color), away:away_club_id(id, name, short_name, primary_color, secondary_color)';
-  const { data: roundFx } = await supabase.from('fixtures').select(fxSel)
-    .eq('season_id', season.id).eq('round', round).eq('status', 'finished');
-
-  // События матча пользователя
-  const { data: eventsRaw } = await supabase.from('match_events')
-    .select('minute, type, club_id, player_id, detail').eq('fixture_id', userFx.id).order('minute', { ascending: true });
+  // Волна C: матчи тура, события моего матча и тактики сторон — параллельно.
+  const [{ data: roundFx }, { data: eventsRaw }, { data: myTac }, { data: oppTac }] = await Promise.all([
+    supabase.from('fixtures').select(fxSel).eq('season_id', season.id).eq('round', round).eq('status', 'finished'),
+    // События матча пользователя
+    supabase.from('match_events').select('minute, type, club_id, player_id, detail').eq('fixture_id', userFx.id).order('minute', { ascending: true }),
+    supabase.from('tactics').select('defensive_line, style').eq('club_id', club.id).maybeSingle(),
+    supabase.from('tactics').select('style').eq('club_id', isHome ? userFx.away_club_id : userFx.home_club_id).maybeSingle(),
+  ]);
   const events = (eventsRaw ?? []) as Ev[];
 
   // Игрок матча — по сохранённым рейтингам
@@ -80,10 +99,6 @@ export default async function RoundPage() {
     .sort((x, y) => (y[1].g * 2 + y[1].a) - (x[1].g * 2 + x[1].a)).slice(0, 3);
 
   // Тактические причины результата
-  const [{ data: myTac }, { data: oppTac }] = await Promise.all([
-    supabase.from('tactics').select('defensive_line, style').eq('club_id', club.id).maybeSingle(),
-    supabase.from('tactics').select('style').eq('club_id', isHome ? userFx.away_club_id : userFx.home_club_id).maybeSingle(),
-  ]);
   const reasons: string[] = [];
   if (isHome && outcome !== 'loss') reasons.push('Домашнее преимущество добавило команде уверенности.');
   if ((myTac?.defensive_line ?? 50) > 70 && oppTac?.style === 'quick_attack' && oppScore >= 2)
@@ -94,26 +109,15 @@ export default async function RoundPage() {
   if (!reasons.length) reasons.push(outcome === 'win' ? 'Класс и реализация моментов принесли победу.' : outcome === 'draw' ? 'Равная игра — соперники поделили очки.' : 'Соперник действовал точнее в ключевые моменты.');
 
   // Таблица
-  const { data: tableRows } = await supabase.from('season_clubs')
-    .select('*, clubs(name, short_name, primary_color, secondary_color)').eq('season_id', season.id);
   const table = [...(tableRows ?? [])].sort((a, b) => b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf);
   const myPos = table.findIndex((r) => r.club_id === club.id) + 1;
 
   // Следующий соперник
-  const { data: nextUp } = await supabase.from('fixtures')
-    .select('round, home:home_club_id(id, name, short_name, primary_color, secondary_color), away:away_club_id(id, name, short_name, primary_color, secondary_color)')
-    .eq('season_id', season.id).eq('status', 'scheduled')
-    .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
-    .order('round', { ascending: true }).order('scheduled_at', { ascending: true }).limit(1);
   const nx = nextUp?.[0];
   const nxHome = nx ? (nx.home as unknown as ClubMeta).id === club.id : false;
   const nextOpp = nx ? (nxHome ? nx.away : nx.home) as unknown as ClubMeta : null;
 
   // Финансы за этот матч
-  const { data: tx } = await supabase.from('transactions')
-    .select('type, amount, description, created_at').eq('club_id', club.id)
-    .in('type', ['MATCH_REWARD', 'MATCH_INCOME', 'WAGES'])
-    .order('created_at', { ascending: false }).limit(3);
   const finRows = (tx ?? []);
   const finNet = finRows.reduce((s, t) => s + Number(t.amount), 0);
 

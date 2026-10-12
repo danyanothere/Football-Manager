@@ -242,7 +242,9 @@ export async function publishFixture(admin: Admin, fixtureId: string): Promise<b
   const friendly = locked.kind === 'friendly';
   const homeId = locked.home_club_id, awayId = locked.away_club_id;
 
-  if (!friendly) {
+  // Таблица, финансы и статистика/состояние игроков пишут в разные таблицы —
+  // выполняем параллельно (раньше шли друг за другом).
+  const standings = async () => {
     // Таблица (идемпотентно — один раз на матч благодаря lifecycle-lock)
     const { data: rows } = await admin.from('season_clubs')
       .select('*').eq('season_id', locked.season_id).in('club_id', [homeId, awayId]);
@@ -252,11 +254,13 @@ export async function publishFixture(admin: Admin, fixtureId: string): Promise<b
       [row(homeId, sim.home_score, sim.away_score), row(awayId, sim.away_score, sim.home_score)],
       { onConflict: 'season_id,club_id' },
     );
-
+  };
+  const finance = async () => {
     // Финансы (идемпотентно через fixture_id) — только клубам-людям
     const { data: cl } = await admin.from('clubs').select('id, owner_id').in('id', [homeId, awayId]);
-    for (const c of cl ?? []) {
-      if (!c.owner_id) continue;
+    // Разные клубы — параллельно; операции одного клуба — по очереди
+    // (applyTransaction читает и пишет бюджет, параллельно было бы гонкой).
+    await Promise.all((cl ?? []).filter((c) => c.owner_id).map(async (c) => {
       const gf = c.id === homeId ? sim.home_score : sim.away_score;
       const ga = c.id === homeId ? sim.away_score : sim.home_score;
       const reward = gf > ga ? MATCH_WIN_REWARD : gf === ga ? MATCH_DRAW_REWARD : MATCH_LOSS_REWARD;
@@ -264,11 +268,13 @@ export async function publishFixture(admin: Admin, fixtureId: string): Promise<b
       await applyTransaction(admin, c.id, reward, 'MATCH_REWARD', label, fixtureId);
       if (c.id === homeId) await applyTransaction(admin, c.id, LEAGUE_HOME_INCOME, 'MATCH_INCOME', 'Доход с домашнего матча', fixtureId);
       await applyTransaction(admin, c.id, -LEAGUE_WAGE_PER_ROUND, 'WAGES', 'Зарплаты за тур', fixtureId);
-    }
-  }
-
-  // Статистика игроков + состояние — из СОХРАНЁННЫХ данных (без пересчёта движка).
-  await applyMatchAftermath(admin, fixtureId, homeId, awayId, sim, friendly);
+    }));
+  };
+  await Promise.all([
+    friendly ? null : standings(),
+    friendly ? null : finance(),
+    applyMatchAftermath(admin, fixtureId, homeId, awayId, sim, friendly),
+  ]);
   return true;
 }
 
@@ -288,23 +294,28 @@ async function applyMatchAftermath(
   if (!ids.length) return;
 
   // Накопительная статистика игроков
-  const { data: existing } = await admin.from('player_stats').select('*').in('player_id', ids);
-  const prevMap = new Map((existing ?? []).map((s) => [s.player_id, s]));
-  await admin.from('player_stats').upsert(ids.map((id) => {
-    const c = contributions[id]; const p = prevMap.get(id);
-    return {
-      player_id: id,
-      appearances: (p?.appearances ?? 0) + 1, minutes: (p?.minutes ?? 0) + c.minutes,
-      goals: (p?.goals ?? 0) + c.goals, assists: (p?.assists ?? 0) + c.assists,
-      yellow_cards: (p?.yellow_cards ?? 0) + c.yellow, red_cards: (p?.red_cards ?? 0) + c.red,
-      clean_sheets: (p?.clean_sheets ?? 0) + c.cleanSheet,
-      rating_sum: Number(p?.rating_sum ?? 0) + c.rating, rating_count: (p?.rating_count ?? 0) + 1,
-      updated_at: new Date().toISOString(),
-    };
-  }), { onConflict: 'player_id' });
-
-  try { await applyPlayerConditions(admin, fixtureId, homeId, awayId, sim, friendly); }
-  catch (e) { console.error('player condition update skipped (run migration 0010?):', e); }
+  const stats = async () => {
+    const { data: existing } = await admin.from('player_stats').select('*').in('player_id', ids);
+    const prevMap = new Map((existing ?? []).map((s) => [s.player_id, s]));
+    await admin.from('player_stats').upsert(ids.map((id) => {
+      const c = contributions[id]; const p = prevMap.get(id);
+      return {
+        player_id: id,
+        appearances: (p?.appearances ?? 0) + 1, minutes: (p?.minutes ?? 0) + c.minutes,
+        goals: (p?.goals ?? 0) + c.goals, assists: (p?.assists ?? 0) + c.assists,
+        yellow_cards: (p?.yellow_cards ?? 0) + c.yellow, red_cards: (p?.red_cards ?? 0) + c.red,
+        clean_sheets: (p?.clean_sheets ?? 0) + c.cleanSheet,
+        rating_sum: Number(p?.rating_sum ?? 0) + c.rating, rating_count: (p?.rating_count ?? 0) + 1,
+        updated_at: new Date().toISOString(),
+      };
+    }), { onConflict: 'player_id' });
+  };
+  // Статистика (player_stats) и состояние (players) — разные таблицы, параллельно.
+  await Promise.all([
+    stats(),
+    applyPlayerConditions(admin, fixtureId, homeId, awayId, sim, friendly)
+      .catch((e) => console.error('player condition update skipped (run migration 0010?):', e)),
+  ]);
 }
 
 // Обновить fitness/morale/form/травмы по сохранённым составам и вкладам.
@@ -312,13 +323,15 @@ async function applyPlayerConditions(
   admin: Admin, fixtureId: string, homeId: string, awayId: string, sim: SimRow, friendly: boolean,
 ) {
   const contributions = sim.factors?.contributions ?? {};
-  const subs = await loadSubmissions(admin, fixtureId);
+  const [subs, { data: injEv }] = await Promise.all([
+    loadSubmissions(admin, fixtureId),
+    admin.from('match_events').select('player_id').eq('fixture_id', fixtureId).eq('type', 'injury'),
+  ]);
   const seed = sim.seed;
   const rnd = (() => { let a = (seed ^ 0x9e3779b9) >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })();
   const fitMul = friendly ? FRIENDLY_FITNESS_MULTIPLIER : 1;
   const injMul = friendly ? FRIENDLY_INJURY_MULTIPLIER : 1;
 
-  const { data: injEv } = await admin.from('match_events').select('player_id').eq('fixture_id', fixtureId).eq('type', 'injury');
   const injuredIds = new Set((injEv ?? []).map((e) => e.player_id).filter(Boolean) as string[]);
 
   const sides: { clubId: string; gf: number; ga: number }[] = [
@@ -326,6 +339,16 @@ async function applyPlayerConditions(
     { clubId: awayId, gf: sim.away_score, ga: sim.home_score },
   ];
 
+  // Все игроки обеих команд — одним запросом.
+  const allIds = sides.flatMap(({ clubId }) => { const sn = subs.get(clubId); return sn ? [...sn.starters.map((s) => s.player_id), ...sn.bench] : []; });
+  const { data: rowsDb } = allIds.length
+    ? await admin.from('players').select('id, physical, fitness, morale, form, injury_matches_remaining').in('id', allIds)
+    : { data: [] };
+  const dbById = new Map((rowsDb ?? []).map((r) => [r.id, r]));
+
+  // Сначала считаем обновления В ИСХОДНОМ ПОРЯДКЕ (порядок вызовов rnd для травм
+  // должен сохраниться — результат детерминирован), затем пишем параллельно.
+  const updates: { id: string; fitness: number; morale: number; form: number; inj: number }[] = [];
   for (const { clubId, gf, ga } of sides) {
     const snap = subs.get(clubId);
     if (!snap) continue;
@@ -334,10 +357,6 @@ async function applyPlayerConditions(
     const moraleDelta = win ? MORALE_WIN : draw ? MORALE_DRAW : MORALE_LOSS;
     const tempo = snap.tactics?.tempo ?? 50, aggression = snap.tactics?.aggression ?? 50;
     const intensity = 0.8 + (tempo / 100) * 0.3 + (aggression / 100) * 0.2;
-
-    const { data: rowsDb } = await admin.from('players')
-      .select('id, physical, fitness, morale, form, injury_matches_remaining').in('id', playerIds);
-    const dbById = new Map((rowsDb ?? []).map((r) => [r.id, r]));
 
     for (const id of playerIds) {
       const db = dbById.get(id);
@@ -365,12 +384,23 @@ async function applyPlayerConditions(
 
       if (injuredIds.has(id) && injMul > 0) inj = rollInjuryDuration(rnd);
 
-      await admin.from('players').update({
-        fitness, morale, form: Math.round(form * 10) / 10,
-        injury_matches_remaining: inj, is_injured: inj > 0,
-      }).eq('id', id);
+      updates.push({ id, fitness, morale, form, inj });
     }
   }
+
+  await runLimited(updates.map((u) => () => admin.from('players').update({
+    fitness: u.fitness, morale: u.morale, form: Math.round(u.form * 10) / 10,
+    injury_matches_remaining: u.inj, is_injured: u.inj > 0,
+  }).eq('id', u.id)), 10);
+}
+
+// Выполнить задачи параллельно, не больше limit одновременно.
+async function runLimited<T>(tasks: (() => PromiseLike<T>)[], limit: number): Promise<T[]> {
+  const out: T[] = new Array(tasks.length);
+  let next = 0;
+  const worker = async () => { while (next < tasks.length) { const i = next++; out[i] = await tasks[i](); } };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
+  return out;
 }
 
 // Собрать позиционированные составы (name + x,y) из схем клубов

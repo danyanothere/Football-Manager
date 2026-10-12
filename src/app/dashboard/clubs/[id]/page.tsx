@@ -12,35 +12,37 @@ const money = (n: number) => '€' + Number(n).toLocaleString('ru-RU');
 const POS_ORDER: Record<string, number> = { GK: 0, DEF: 1, MID: 2, FWD: 3 };
 
 export default async function ClubProfile({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ sent?: string }> }) {
-  const { id } = await params;
-  const { sent } = await searchParams;
+  const [{ id }, { sent }] = await Promise.all([params, searchParams]);
   const supabase = await createClient();
   const user = await getCurrentUser();
   if (!user) redirect('/login');
 
-  const { data: club } = await supabase.from('clubs').select('*').eq('id', id).maybeSingle();
+  // Волна 1: клуб, мой клуб, состав и текущий сезон — независимы, параллельно.
+  const [{ data: club }, { data: myClub }, { data: playersRaw }, { data: season }] = await Promise.all([
+    supabase.from('clubs').select('*').eq('id', id).maybeSingle(),
+    supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle(),
+    supabase.from('players').select('*').eq('club_id', id),
+    supabase.from('seasons').select('id').eq('is_current', true).maybeSingle(),
+  ]);
   if (!club) redirect('/dashboard');
-
-  const { data: myClub } = await supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle();
   const isOwn = myClub?.id === club.id;
   const isBot = !club.owner_id;
 
-  const { data: manager } = club.owner_id
-    ? await supabase.from('profiles').select('username').eq('id', club.owner_id).maybeSingle()
-    : { data: null };
+  // Волна 2: менеджер клуба и таблица сезона.
+  const [{ data: manager }, rows] = await Promise.all([
+    club.owner_id ? supabase.from('profiles').select('username').eq('id', club.owner_id).maybeSingle() : Promise.resolve({ data: null }),
+    season ? supabase.from('season_clubs').select('club_id, points, gf, ga, played').eq('season_id', season.id).then((r) => r.data) : Promise.resolve(null),
+  ]);
 
-  const { data: playersRaw } = await supabase.from('players').select('*').eq('club_id', id);
   const players = (playersRaw ?? []) as unknown as (Player & { id: string; age: number; avatar_url?: string | null; market_value: number })[];
   const squad = players.map((p) => ({ ...p, ovr: overall(p) }))
     .sort((a, b) => (POS_ORDER[a.position] - POS_ORDER[b.position]) || b.ovr - a.ovr);
   const teamOvr = squad.length ? Math.round(squad.slice().sort((a, b) => b.ovr - a.ovr).slice(0, 11).reduce((s, p) => s + p.ovr, 0) / Math.min(11, squad.length)) : null;
 
   // Позиция в текущем сезоне
-  const { data: season } = await supabase.from('seasons').select('id').eq('is_current', true).maybeSingle();
   let rank: number | null = null, pts: number | null = null, played: number | null = null;
-  if (season) {
-    const { data: rows } = await supabase.from('season_clubs').select('club_id, points, gf, ga, played').eq('season_id', season.id);
-    const table = [...(rows ?? [])].sort((a, b) => b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf);
+  if (rows) {
+    const table = [...rows].sort((a, b) => b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf);
     const i = table.findIndex((r) => r.club_id === id);
     if (i >= 0) { rank = i + 1; pts = table[i].points; played = table[i].played; }
   }

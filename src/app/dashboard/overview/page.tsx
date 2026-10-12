@@ -27,34 +27,39 @@ export default async function OverviewPage() {
   const { data: club } = await supabase.from('clubs').select('*').eq('owner_id', user.id).maybeSingle();
   if (!club) redirect('/dashboard');
 
-  await ensureLineup(createAdminClient(), club.id);
-
-  const { data: season } = await supabase.from('seasons').select('id, number').eq('is_current', true).maybeSingle();
-
-  // Следующий матч
+  // Волна 1: проверка состава и все независимые чтения — параллельно.
   const fxSel = 'id, scheduled_at, status, home_score, away_score, home:home_club_id(id,name,short_name,primary_color,secondary_color), away:away_club_id(id,name,short_name,primary_color,secondary_color)';
-  const { data: upcoming } = await supabase.from('fixtures').select(fxSel)
-    .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`).eq('status', 'scheduled')
-    .order('scheduled_at', { ascending: true }).limit(1);
+  const mine = `home_club_id.eq.${club.id},away_club_id.eq.${club.id}`;
+  const [, { data: season }, { data: upcoming }, { data: recent }, { data: squad }, { data: lastTx }] = await Promise.all([
+    ensureLineup(createAdminClient(), club.id),
+    supabase.from('seasons').select('id, number').eq('is_current', true).maybeSingle(),
+    // Следующий матч
+    supabase.from('fixtures').select(fxSel).or(mine).eq('status', 'scheduled').order('scheduled_at', { ascending: true }).limit(1),
+    // Последние матчи
+    supabase.from('fixtures').select(fxSel).or(mine).eq('status', 'finished').order('created_at', { ascending: false }).limit(3),
+    // Состав
+    supabase.from('players').select('*').eq('club_id', club.id),
+    // Последняя финансовая операция
+    supabase.from('transactions').select('*').eq('club_id', club.id).order('created_at', { ascending: false }).limit(1),
+  ]);
   const next = upcoming?.[0];
   const opp = next ? ((next.home as unknown as ClubMini).id === club.id ? next.away : next.home) as unknown as ClubMini : null;
 
-  // Последние матчи
-  const { data: recent } = await supabase.from('fixtures').select(fxSel)
-    .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`).eq('status', 'finished')
-    .order('created_at', { ascending: false }).limit(3);
+  // Волна 2: то, что зависит от волны 1 (таблица сезона, OVR и схема после проверки состава).
+  const [standRows, homeMeta, oppMeta] = await Promise.all([
+    season ? supabase.from('season_clubs').select('club_id, points, gf, ga').eq('season_id', season.id).then((r) => r.data) : Promise.resolve(null),
+    teamOvrFormation(supabase, club.id),
+    opp ? teamOvrFormation(supabase, opp.id) : Promise.resolve(null),
+  ]);
 
   // Позиция в таблице
   let position: number | null = null;
-  if (season) {
-    const { data: rows } = await supabase.from('season_clubs').select('club_id, points, gf, ga').eq('season_id', season.id);
-    const table = [...(rows ?? [])].sort((a, b) => b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf);
+  if (standRows) {
+    const table = [...standRows].sort((a, b) => b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf);
     const idx = table.findIndex((r) => r.club_id === club.id);
     if (idx >= 0) position = idx + 1;
   }
 
-  // Состав + OVR
-  const { data: squad } = await supabase.from('players').select('*').eq('club_id', club.id);
   const players = (squad ?? []) as Player[];
 
   // Требует внимания
@@ -65,11 +70,7 @@ export default async function OverviewPage() {
     else if ((p.fitness ?? 100) < 55) attention.push({ name: nm, text: `усталость ${p.fitness}%`, color: 'var(--amber)' });
     else if ((p.form ?? 6.5) < 4.5) attention.push({ name: nm, text: `низкая форма ${(p.form ?? 6.5).toFixed(1)}`, color: 'var(--text-muted)' });
   }
-  const homeMeta = await teamOvrFormation(supabase, club.id);
-  const oppMeta = opp ? await teamOvrFormation(supabase, opp.id) : null;
 
-  // Последняя финансовая операция
-  const { data: lastTx } = await supabase.from('transactions').select('*').eq('club_id', club.id).order('created_at', { ascending: false }).limit(1);
   const tx = lastTx?.[0];
 
   const metaLine = (m: { formation: string | null; ovr: number | null } | null) =>

@@ -82,7 +82,12 @@ export async function claimRealSquad(admin: Admin, clubId: string) {
 
 // Гарантировать расстановку: если есть игроки, но нет основы — собрать XI + скамейку.
 export async function ensureLineup(admin: Admin, clubId: string) {
-  let { data: players } = await admin.from('players').select('id, position, is_injured').eq('club_id', clubId);
+  // Игроки и текущая расстановка — независимы, читаем параллельно.
+  const [{ data: initialPlayers }, { data: slots }] = await Promise.all([
+    admin.from('players').select('id, position, is_injured').eq('club_id', clubId),
+    admin.from('lineup_slots').select('player_id, is_starter').eq('club_id', clubId),
+  ]);
+  let players = initialPlayers;
   if (!players || players.length === 0) return;
 
   // Нет вратаря в клубе — добираем реального свободного вратаря
@@ -91,7 +96,6 @@ export async function ensureLineup(admin: Admin, clubId: string) {
     if (gk?.[0]) { await admin.from('players').update({ club_id: clubId }).eq('id', gk[0].id); players = [...players, gk[0]]; }
   }
 
-  const { data: slots } = await admin.from('lineup_slots').select('player_id, is_starter').eq('club_id', clubId);
   const starterIds = new Set((slots ?? []).filter((s) => s.is_starter).map((s) => s.player_id));
   const starters = starterIds.size;
   const startersHaveGK = players.some((p) => p.position === 'GK' && starterIds.has(p.id));
