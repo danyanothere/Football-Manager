@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { claimRealSquad } from '@/lib/game/league';
 import { applyTransaction } from '@/lib/game/finance';
@@ -18,7 +19,7 @@ export async function createClub(formData: FormData) {
   const badge_style = String(formData.get('badge_style') || 'split');
 
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login');
 
   await supabase.from('profiles').upsert({ id: user.id, username: name }, { onConflict: 'id' });

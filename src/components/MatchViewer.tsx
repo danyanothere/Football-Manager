@@ -125,8 +125,10 @@ export default function MatchViewer({
   const valid = home.players.length >= 11 && away.players.length >= 11 && hasGK(home) && hasGK(away);
 
   // счёт — только по УЖЕ показанным визуально голам (мяч дошёл до ворот)
-  const hs = revealed.filter((e) => e.type === 'goal' && e.clubId === homeClubId && shownGoals.has(e.id)).length;
-  const as = revealed.filter((e) => e.type === 'goal' && e.clubId && e.clubId !== homeClubId && shownGoals.has(e.id)).length;
+  // На перерыве и в финале счёт точный сразу (все раскрытые голы засчитаны).
+  const goalShown = (id: string) => phase === 'FULL' || phase === 'HALF' || shownGoals.has(id);
+  const hs = revealed.filter((e) => e.type === 'goal' && e.clubId === homeClubId && goalShown(e.id)).length;
+  const as = revealed.filter((e) => e.type === 'goal' && e.clubId && e.clubId !== homeClubId && goalShown(e.id)).length;
 
   const homeAttacksRight = (ph: Phase) => ph === 'SECOND' || ph === 'FULL' ? false : true;
 
@@ -292,12 +294,6 @@ export default function MatchViewer({
       }
     }
   }, [revealed, speed]);
-  // На финале/перерыве счёт должен быть точным сразу
-  useEffect(() => {
-    if (phase === 'FULL' || phase === 'HALF') {
-      setShownGoals(new Set(revealed.filter((e) => e.type === 'goal').map((e) => e.id)));
-    }
-  }, [phase, revealed]);
 
   // ---- один шаг симуляции (движение) ----
   function stepSim() {
@@ -341,7 +337,7 @@ export default function MatchViewer({
     // цели игроков
     for (const [team, side, atkRight] of teams) {
       const hasPoss = s.poss === side; const dir = atkRight ? 1 : -1;
-      team.forEach((p, i) => {
+      team.forEach((p) => {
         const bx = atkRight ? p.bx : 1 - p.bx; const by = p.by;
         if (p.pos === 'GK') {
           p.tx = atkRight ? 0.045 : 0.955;
@@ -372,7 +368,7 @@ export default function MatchViewer({
     for (let iter = 0; iter < 2; iter++) {
       for (let a = 0; a < all.length; a++) for (let b = a + 1; b < all.length; b++) {
         const A = all[a], B = all[b];
-        let ddx = PX(A.x) - PX(B.x), ddy = PY(A.y) - PY(B.y);
+        const ddx = PX(A.x) - PX(B.x), ddy = PY(A.y) - PY(B.y);
         const dist = Math.hypot(ddx, ddy) || 0.01;
         const MIN = 52;
         if (dist < MIN) {

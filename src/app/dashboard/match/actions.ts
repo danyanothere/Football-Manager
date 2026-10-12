@@ -2,6 +2,7 @@
 
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
 import { ensureSeason, createBotClub, generateSchedule } from '@/lib/game/league';
@@ -16,7 +17,7 @@ import { MATCHDAY_READY_WINDOW_HOURS } from '@/lib/game/config';
 
 async function requireClub() {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login');
   const { data: club } = await supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle();
   if (!club) redirect('/dashboard');

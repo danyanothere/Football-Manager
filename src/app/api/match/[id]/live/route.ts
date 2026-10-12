@@ -2,7 +2,7 @@
 // Это Route Handler, а не Server Action: Server Actions Next.js выполняются
 // строго по очереди, и опрос блокировал бы замены/паузу пользователя.
 import { NextResponse, type NextRequest } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { advanceSession } from '@/lib/game/matchSession';
 
@@ -14,8 +14,7 @@ const participants = new Map<string, boolean>();
 
 export async function POST(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
 
   const admin = createAdminClient();

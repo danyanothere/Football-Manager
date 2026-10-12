@@ -3,11 +3,12 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 
 // Поменять местами игрока основы и запасного (запасной встаёт на слот основного)
 export async function swapPlayers(formData: FormData) {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login');
   const { data: club } = await supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle();
   if (!club) redirect('/dashboard');

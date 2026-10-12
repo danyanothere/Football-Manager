@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
 import Pitch from './Pitch';
 import { buildTimeline, revealedAt, nextPendingGoal, actionId, type EngineEvent } from '@/lib/game/visualActions';
-import { buildSim, kickoff, startShot, stepMovement, type FP, type RP, type Sim, type Side } from '@/lib/game/fieldSim';
+import { buildSim, kickoff, startShot, applyEvent, stepMovement, type FP, type RP, type Sim, type Side } from '@/lib/game/fieldSim';
 
 export type { FP };
 export type FieldEvent = EngineEvent;
@@ -15,11 +15,12 @@ export type RevealState = { minute: number; hs: number; as: number; revealed: Fi
 
 export default function MatchField({
   home, away, homeClubId, homeColor, homeTextColor, awayColor, awayTextColor,
-  events, targetMinute, secondHalf, seed, paused = false, speed = 1, onReveal, onSelect,
+  events, targetMinute, secondHalf, seed, paused = false, finished = false, speed = 1, onReveal, onSelect,
 }: {
   home: FP[]; away: FP[]; homeClubId: string; homeColor: string; homeTextColor: string; awayColor: string; awayTextColor: string;
   events: FieldEvent[]; targetMinute: number; secondHalf: boolean; seed: number;
   paused?: boolean; speed?: number;
+  finished?: boolean; // матч окончен: анимация останавливается, поле замирает
   onReveal?: (r: RevealState) => void;
   onSelect?: (id: string) => void;
 }) {
@@ -32,6 +33,8 @@ export default function MatchField({
   const revealedGoals = useRef<Set<string>>(new Set()); // id завершённых голевых действий
   const shotAnim = useRef<{ id: string; until: number; scoring: Side } | null>(null);
   const lastReveal = useRef('');
+  const handled = useRef<Set<string>>(new Set());                 // уже показанные события (не голы)
+  const badges = useRef<Map<string, Badge>>(new Map());           // карточки над игроками
   const rng = useRef(mulberry32(seed));
 
   // Визуальный таймлайн + карта id→исходное событие (для onReveal в engine-форме).
@@ -76,6 +79,21 @@ export default function MatchField({
       shotAnim.current = null;
     }
 
+    // Прочие события (удары, сейвы, угловые, офсайды, фолы, карточки) — по одному,
+    // когда нет гола в очереди и мяч не в полёте после удара.
+    const goalPending = !!nextPendingGoal(timeline, pm, revealedGoals.current);
+    if (!shotAnim.current && !goalPending && s.ball.mode !== 'shot') {
+      const ev = timeline.find((a) => !a.commitsScore && a.gameMinute <= pm && !handled.current.has(a.id));
+      if (ev) {
+        handled.current.add(ev.id);
+        if (pm - ev.gameMinute <= 2) { // при быстрой перемотке старые события не анимируем
+          if (ev.type === 'YELLOW_CARD' || ev.type === 'RED_CARD') {
+            if (ev.playerId) badges.current.set(ev.playerId, { kind: ev.type === 'RED_CARD' ? 'red' : 'yellow', until: now + 3000 / speed });
+          } else applyEvent(s, ev.type, ev.side, ev.playerId, ctx);
+        }
+      }
+    }
+
     stepMovement(s, dt, ctx);
     reportReveal(pm);
   }
@@ -98,30 +116,37 @@ export default function MatchField({
   });
 
   // Единственный RAF-цикл. Физика — по dt; коммит вида в state троттлится (~33fps).
+  // После финального свистка цикл не запускается: рисуем один статичный кадр и стоп.
   useEffect(() => {
+    if (finished) {
+      const id = requestAnimationFrame(() => { if (sim.current) setView(buildView(sim.current, viewPropsRef.current, badges.current, performance.now())); });
+      return () => cancelAnimationFrame(id);
+    }
     let last = performance.now(); let lastCommit = 0;
     const loop = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000); last = now;
       advanceRef.current(dt, now);
-      if (now - lastCommit >= 30 && sim.current) { lastCommit = now; setView(buildView(sim.current, viewPropsRef.current)); }
+      if (now - lastCommit >= 30 && sim.current) { lastCommit = now; setView(buildView(sim.current, viewPropsRef.current, badges.current, now)); }
       raf.current = requestAnimationFrame(loop);
     };
     raf.current = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf.current);
-  }, []);
+  }, [finished]);
 
   return <Pitch players={view.players} ball={view.ball} />;
 }
 
 type ViewProps = { home: FP[]; away: FP[]; homeColor: string; homeTextColor: string; awayColor: string; awayTextColor: string; onSelect?: (id: string) => void };
-type Token = { id: string; x: number; y: number; label: string; name: string; color: string; textColor: string; gk: boolean; glow: boolean; warn: boolean; onClick?: (id: string) => void };
+type Badge = { kind: 'yellow' | 'red'; until: number };
+type Token = { id: string; x: number; y: number; label: string; name: string; color: string; textColor: string; gk: boolean; glow: boolean; warn: boolean; badge?: 'yellow' | 'red'; onClick?: (id: string) => void };
 type View = { players: Token[]; ball?: { x: number; y: number; mode: string } };
 
-function buildView(s: Sim, vp: ViewProps): View {
+function buildView(s: Sim, vp: ViewProps, badges: Map<string, Badge>, now: number): View {
+  for (const [id, b] of badges) if (b.until <= now) badges.delete(id);
   // Подсветка только у владельца мяча (и не во время полёта паса/удара).
   const glowId = s.ball.mode === 'carry' ? s.carrierId : null;
   const staMap = new Map([...vp.home, ...vp.away].map((p) => [p.id, p.stamina ?? 100]));
-  const mk = (team: RP[], color: string, text: string): Token[] => team.map((p) => ({ id: p.id, x: p.x, y: p.y, label: p.label, name: p.name, color, textColor: text, gk: p.group === 'GK', glow: p.id === glowId, warn: (staMap.get(p.id) ?? 100) < 30, onClick: vp.onSelect }));
+  const mk = (team: RP[], color: string, text: string): Token[] => team.map((p) => ({ id: p.id, x: p.x, y: p.y, label: p.label, name: p.name, color, textColor: text, gk: p.group === 'GK', glow: p.id === glowId, warn: (staMap.get(p.id) ?? 100) < 30, badge: badges.get(p.id)?.kind, onClick: vp.onSelect }));
   return { players: [...mk(s.home, vp.homeColor, vp.homeTextColor), ...mk(s.away, vp.awayColor, vp.awayTextColor)], ball: { x: s.ball.x, y: s.ball.y, mode: s.ball.mode === 'carry' ? 'carry' : 'travel' } };
 }
 

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { coerceSlot } from '@/lib/game/positions';
 import type { PositionType } from '@/lib/game/types';
@@ -9,7 +10,7 @@ import type { PositionType } from '@/lib/game/types';
 // Объединённое сохранение: состав (основа+запас+слоты) + тактика — за один вызов.
 export async function saveTeam(formData: FormData): Promise<{ ok?: boolean; error?: string }> {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) return { error: 'Не авторизован' };
   const { data: club } = await supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle();
   if (!club) return { error: 'Нет клуба' };
@@ -74,7 +75,7 @@ export async function saveTeam(formData: FormData): Promise<{ ok?: boolean; erro
 
 export async function saveTactics(formData: FormData) {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) return { error: 'not authenticated' };
 
   const { data: club } = await supabase

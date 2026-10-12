@@ -5,7 +5,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { ensureLineup } from '@/lib/game/league';
 import { overall, type Player } from '@/lib/game/types';
-import { PageHeader, ClubBadge, StatStrip, MoneyValue, formatMoney } from '@/components/ui';
+import { PageHeader, ClubBadge, MoneyValue, formatMoney } from '@/components/ui';
 import { Swords, ChevronRight } from 'lucide-react';
 
 type ClubMini = { id: string; name: string; short_name: string; primary_color: string; secondary_color: string };

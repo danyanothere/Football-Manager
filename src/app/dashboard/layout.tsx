@@ -1,4 +1,6 @@
 import { redirect } from 'next/navigation';
+import { after } from 'next/server';
+import { sweepAbandonedMatches } from '@/lib/game/backgroundSweep';
 import { createClient } from '@/lib/supabase/server';
 import { getAdminUser } from '@/lib/game/finance';
 import { getCurrentUser } from '@/lib/auth';
@@ -17,6 +19,9 @@ export default async function DashboardLayout({ children }: { children: React.Re
       .eq('user_id', user.id).is('read_at', null),
   ]);
   const isAdmin = !!admin;
+
+  // После отправки страницы: доиграть брошенные LIVE-матчи (cron на Hobby — раз в сутки).
+  after(sweepAbandonedMatches);
 
   return (
     <div className="flex min-h-screen">

@@ -19,6 +19,7 @@ type PitchPlayer = {
   warn?: boolean;   // не на своей позиции — предупреждающее кольцо
   danger?: boolean; // грубая ошибка (напр. не вратарь на GK)
   ovr?: number;     // рейтинг (бейдж на маркере)
+  badge?: 'yellow' | 'red'; // карточка, показанная в матче
   onClick?: (id: string) => void;
 };
 
@@ -160,6 +161,11 @@ export default function Pitch({
                   style={{ paintOrder: 'stroke', stroke: '#04140c', strokeWidth: 4, transition: animate ? 'x 0.6s ease, y 0.6s ease' : undefined }}>
                   {p.name}
                 </text>
+              )}
+              {/* Карточка над игроком (жёлтая/красная) */}
+              {p.badge && (
+                <rect x={cx - 26} y={cy - 34} width={11} height={15} rx={2}
+                  fill={p.badge === 'red' ? '#ff4d5e' : '#f5c542'} stroke="#04140c" strokeWidth={1.5} />
               )}
               {/* Бейдж рейтинга (OVR) в углу маркера */}
               {p.ovr != null && (

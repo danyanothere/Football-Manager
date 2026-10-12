@@ -27,8 +27,9 @@ export async function proxy(request: NextRequest) {
     }
   );
 
-  // Обновляет токен, если нужно
-  await supabase.auth.getUser();
+  // Обновляет токен, если нужно. getClaims проверяет JWT локально (ES256),
+  // без запроса к серверу Auth на КАЖДЫЙ запрос сайта (включая тики LIVE-матча).
+  await supabase.auth.getClaims();
 
   return response;
 }

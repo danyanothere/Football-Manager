@@ -158,7 +158,7 @@ export default function LiveMatch({
             homeClubId={homeClubId}
             homeColor={home.color} homeTextColor={home.textColor} awayColor={away.color} awayTextColor={away.textColor}
             events={snap.events} targetMinute={targetMinute} secondHalf={secondHalf} seed={seed}
-            paused={!playing && !hvh} speed={speed}
+            paused={!playing && !hvh} finished={done} speed={speed}
             onReveal={setReveal} />
           {done && (
             <div className="absolute inset-0 grid place-items-center bg-black/75 backdrop-blur-sm rounded-xl">

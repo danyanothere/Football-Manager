@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anchors, buildSim, kickoff, stepMovement, RUN, PX, PY, type FP, type Sim } from './fieldSim.ts';
+import { anchors, buildSim, kickoff, stepMovement, applyEvent, RUN, PX, PY, type FP, type Sim } from './fieldSim.ts';
 
 // Реальные коды слотов из схем (именно LCB/RCM/LST раньше падали в центр поля).
 const F442 = ['GK', 'LB', 'LCB', 'RCB', 'RB', 'LM', 'LCM', 'RCM', 'RM', 'LST', 'RST'];
@@ -97,4 +97,49 @@ test('скорость бега ограничена и не зависит от
   const da = [...a.home, ...a.away], db = [...b.home, ...b.away];
   const meanShift = da.reduce((sum, p, i) => sum + dist(p.x, p.y, db[i].x, db[i].y), 0) / da.length;
   assert.ok(meanShift < 25, `картина расходится между 60 и 144 fps: ${meanShift.toFixed(1)} px`);
+});
+
+function fresh(seed = 4) {
+  const s = buildSim(team('h', F442), team('a', F433), true, null);
+  kickoff(s, 'home');
+  return { s, ctx: { speed: 1, homeRight: true, rng: rngOf(seed) } };
+}
+const flyUntilDone = (s: Sim, ctx: { speed: number; homeRight: boolean; rng: () => number }) => {
+  for (let f = 0; f < 300 && s.ball.mode === 'shot'; f++) stepMovement(s, 1 / 60, ctx);
+};
+
+test('сейв: мяч летит в створ, после — владение у обороняющейся команды', () => {
+  const { s, ctx } = fresh();
+  assert.equal(applyEvent(s, 'SAVE', 'home', null, ctx), true);
+  assert.equal(s.ball.mode, 'shot');
+  assert.ok(s.ball.ty > 0.44 && s.ball.ty < 0.56, 'удар в створ');
+  flyUntilDone(s, ctx);
+  assert.equal(s.ball.mode, 'carry');
+  assert.equal(s.poss, 'away', 'мяч у соперника (вратарь/оборона)');
+});
+
+test('удар мимо: мяч летит мимо ворот, затем удар от ворот соперника', () => {
+  const { s, ctx } = fresh(9);
+  applyEvent(s, 'SHOT', 'home', null, ctx);
+  assert.ok(s.ball.ty < 0.4 || s.ball.ty > 0.6, 'мимо створа');
+  flyUntilDone(s, ctx);
+  assert.equal(s.poss, 'away');
+  assert.ok(s.ball.x > 0.8, 'удар от своих ворот (home атакует вправо, away защищает правые)');
+});
+
+test('угловой: мяч у флажка атакующей стороны, подаёт атакующий', () => {
+  const { s, ctx } = fresh();
+  applyEvent(s, 'CORNER', 'home', null, ctx);
+  assert.ok(s.ball.x > 0.95 && (s.ball.y < 0.05 || s.ball.y > 0.95));
+  assert.equal(s.poss, 'home');
+  assert.ok(s.home.some((p) => p.id === s.carrierId));
+});
+
+test('фол и офсайд: мяч переходит сопернику', () => {
+  for (const t of ['FOUL', 'OFFSIDE']) {
+    const { s, ctx } = fresh();
+    applyEvent(s, t, 'home', null, ctx);
+    assert.equal(s.poss, 'away');
+    assert.ok(s.away.some((p) => p.id === s.carrierId && p.group !== 'GK'));
+  }
 });

@@ -5,7 +5,8 @@ export type FP = { id: string; name: string; pos: string; stamina?: number };
 export type Side = 'home' | 'away';
 export type RP = { id: string; name: string; label: string; pos: string; group: string; bx: number; by: number; x: number; y: number; tx: number; ty: number };
 export type Ball = { x: number; y: number; tx: number; ty: number; mode: 'carry' | 'pass' | 'shot' };
-export type Sim = { home: RP[]; away: RP[]; ball: Ball; poss: Side; carrierId: string | null; drib: { x: number; y: number } | null; actionAt: number };
+// afterShot — чем закончится текущий удар, если это не гол: сейв вратаря или мимо.
+export type Sim = { home: RP[]; away: RP[]; ball: Ball; poss: Side; carrierId: string | null; drib: { x: number; y: number } | null; actionAt: number; afterShot: 'save' | 'miss' | null };
 export type Ctx = { speed: number; homeRight: boolean; rng: () => number };
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -72,7 +73,7 @@ export function buildSim(home: FP[], away: FP[], homeRight: boolean, prev: Sim |
   const s: Sim = {
     home: h, away: a,
     ball: prev?.ball ?? { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, mode: 'carry' },
-    poss: prev?.poss ?? 'home', carrierId: prev?.carrierId ?? null, drib: null, actionAt: 0.8,
+    poss: prev?.poss ?? 'home', carrierId: prev?.carrierId ?? null, drib: null, actionAt: 0.8, afterShot: null,
   };
   const team = s[s.poss];
   if (!team.some((p) => p.id === s.carrierId && p.group !== 'GK')) s.carrierId = nearest(team, s.ball.x, s.ball.y)?.id ?? null;
@@ -81,18 +82,52 @@ export function buildSim(home: FP[], away: FP[], homeRight: boolean, prev: Sim |
 
 // Розыгрыш с центра: мяч в центре у ближайшего к нему игрока команды side.
 export function kickoff(s: Sim, side: Side) {
-  s.poss = side; s.drib = null; s.actionAt = 1.2;
+  s.poss = side; s.drib = null; s.actionAt = 1.2; s.afterShot = null;
   s.ball = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, mode: 'carry' };
   s.carrierId = nearest(s[side], 0.5, 0.5)?.id ?? null;
 }
 
 // Удар по воротам (перед раскрытием гола): бьёт самый продвинутый игрок атакующей стороны.
-export function startShot(s: Sim, scoring: Side, c: Ctx) {
+// outcome: 'goal' — в сетку; 'save' — в створ, мяч у вратаря; 'miss' — мимо ворот.
+export function startShot(s: Sim, scoring: Side, c: Ctx, outcome: 'goal' | 'save' | 'miss' = 'goal', shooterId?: string | null) {
   const dir = atkRightOf(scoring, c.homeRight) ? 1 : -1;
-  const shooter = s[scoring].filter((p) => p.group !== 'GK').sort((a, b) => dir * (b.x - a.x))[0];
+  const shooter = s[scoring].find((p) => p.id === shooterId && p.group !== 'GK')
+    ?? s[scoring].filter((p) => p.group !== 'GK').sort((a, b) => dir * (b.x - a.x))[0];
   s.poss = scoring; s.drib = null; s.carrierId = shooter?.id ?? null;
+  s.afterShot = outcome === 'goal' ? null : outcome;
   const sx = shooter ? shooter.x : 0.5 + dir * 0.3, sy = shooter ? shooter.y : 0.5;
-  s.ball = { x: sx, y: sy, tx: dir > 0 ? 0.995 : 0.005, ty: 0.46 + c.rng() * 0.08, mode: 'shot' };
+  const line = dir > 0 ? 0.995 : 0.005, gkLine = dir > 0 ? 0.955 : 0.045;
+  const ty = outcome === 'miss'
+    ? (c.rng() < 0.5 ? 0.3 + c.rng() * 0.08 : 0.62 + c.rng() * 0.08)   // мимо штанги
+    : 0.46 + c.rng() * 0.08;                                            // в створ
+  s.ball = { x: sx, y: sy, tx: outcome === 'save' ? gkLine : line, ty, mode: 'shot' };
+}
+
+// Реакция на событие движка (не гол). Возвращает true, если событие показано на поле.
+export function applyEvent(s: Sim, type: string, side: Side | null, playerId: string | null, c: Ctx): boolean {
+  if (!side) return false;
+  const other: Side = side === 'home' ? 'away' : 'home';
+  const dir = atkRightOf(side, c.homeRight) ? 1 : -1;
+  switch (type) {
+    case 'SAVE': startShot(s, side, c, 'save', playerId); return true;
+    case 'SHOT': startShot(s, side, c, 'miss', playerId); return true;
+    case 'CORNER': {
+      // Мяч у углового флажка атакующей стороны; подаёт ближайший атакующий.
+      const fx = dir > 0 ? 0.985 : 0.015, fy = c.rng() < 0.5 ? 0.03 : 0.97;
+      s.poss = side; s.drib = null; s.afterShot = null; s.actionAt = 1.4;
+      s.ball = { x: fx, y: fy, tx: fx, ty: fy, mode: 'carry' };
+      s.carrierId = nearest(s[side], fx, fy)?.id ?? null;
+      return true;
+    }
+    case 'OFFSIDE': case 'FOUL': {
+      // Мяч переходит сопернику: штрафной с места нарушения.
+      s.poss = other; s.drib = null; s.afterShot = null; s.actionAt = 1.1;
+      if (s.ball.mode !== 'carry') { s.ball.mode = 'carry'; s.ball.tx = s.ball.x; s.ball.ty = s.ball.y; }
+      s.carrierId = nearest(s[other], s.ball.x, s.ball.y)?.id ?? null;
+      return true;
+    }
+    default: return false;
+  }
 }
 
 // Один шаг движения на dt секунд. Скорости заданы в секунду — результат не зависит от FPS.
@@ -191,7 +226,18 @@ export function stepMovement(s: Sim, dt: number, c: Ctx) {
   if (ball.mode === 'pass' || ball.mode === 'shot') {
     const v = (ball.mode === 'shot' ? SHOT : PASS) * speed * dt;
     const dx = ball.tx - ball.x, dy = ball.ty - ball.y; const d = Math.hypot(dx, dy);
-    if (d <= v) { ball.x = ball.tx; ball.y = ball.ty; if (ball.mode === 'pass') ball.mode = 'carry'; }
+    if (d <= v) {
+      ball.x = ball.tx; ball.y = ball.ty;
+      if (ball.mode === 'pass') ball.mode = 'carry';
+      else if (s.afterShot) {
+        // Сейв — мяч у вратаря, мимо — удар от ворот; разыгрывает обороняющаяся сторона.
+        const def: Side = s.poss === 'home' ? 'away' : 'home';
+        const own = atkRightOf(def, c.homeRight) ? 0.1 : 0.9;
+        s.poss = def; s.drib = null; s.afterShot = null; s.actionAt = 1.0;
+        s.ball = { x: own, y: 0.5, tx: own, ty: 0.5, mode: 'carry' };
+        s.carrierId = nearest(s[def], own, 0.5)?.id ?? null;
+      }
+    }
     else { ball.x += (dx / d) * v; ball.y += (dy / d) * v; }
   } else if (holder) {
     ball.x = holder.x + dirPossNow(s, c) * 0.014; ball.y = holder.y + 0.018; ball.tx = ball.x; ball.ty = ball.y;

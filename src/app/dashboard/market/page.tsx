@@ -17,12 +17,15 @@ export default async function MarketPage({ searchParams }: { searchParams: Promi
 
   const budget = Number(club.budget);
 
+  // Только поля, нужные таблице и карточке игрока (без служебных колонок).
+  const COLS = 'id, club_id, first_name, last_name, age, position, primary_position, secondary_positions, preferred_slot, pace, shooting, passing, dribbling, defending, physical, goalkeeping, stamina, morale, fitness, form, is_injured, injury_matches_remaining, market_value, avatar_url';
+
   // Пул рынка: лучшие ДОСТУПНЫЕ (в пределах бюджета) + средний сегмент + топ-звёзды
   const [{ data: affordableRaw }, { data: midRaw }, { data: starsRaw }, { data: squadRaw }] = await Promise.all([
-    supabase.from('players').select('*').is('club_id', null).lte('market_value', Math.max(budget, 500_000)).order('market_value', { ascending: false }).limit(220),
-    supabase.from('players').select('*').is('club_id', null).gt('market_value', Math.max(budget, 500_000)).lte('market_value', Math.max(budget * 4, 20_000_000)).order('market_value', { ascending: true }).limit(120),
-    supabase.from('players').select('*').is('club_id', null).order('market_value', { ascending: false }).limit(70),
-    supabase.from('players').select('*').eq('club_id', club.id),
+    supabase.from('players').select(COLS).is('club_id', null).lte('market_value', Math.max(budget, 500_000)).order('market_value', { ascending: false }).limit(220),
+    supabase.from('players').select(COLS).is('club_id', null).gt('market_value', Math.max(budget, 500_000)).lte('market_value', Math.max(budget * 4, 20_000_000)).order('market_value', { ascending: true }).limit(120),
+    supabase.from('players').select(COLS).is('club_id', null).order('market_value', { ascending: false }).limit(70),
+    supabase.from('players').select(COLS).eq('club_id', club.id),
   ]);
 
   const seen = new Set<string>();
