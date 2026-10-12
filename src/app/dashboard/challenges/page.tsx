@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 import { PageHeader, ClubBadge } from '@/components/ui';
 import { respondChallenge } from './actions';
 import { Swords, Check, X } from 'lucide-react';
@@ -10,7 +11,7 @@ type Club = { id: string; name: string; short_name: string; primary_color: strin
 
 export default async function ChallengesPage() {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login');
   const { data: club } = await supabase.from('clubs').select('id').eq('owner_id', user.id).maybeSingle();
   if (!club) redirect('/dashboard');

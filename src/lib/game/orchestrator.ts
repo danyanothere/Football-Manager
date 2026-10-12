@@ -27,9 +27,11 @@ async function loadFixture(admin: Admin, id: string): Promise<FixtureFull | null
 }
 
 async function sideState(admin: Admin, fixtureId: string, clubId: string): Promise<Side & { ownerId: string | null }> {
-  const { data: club } = await admin.from('clubs').select('owner_id').eq('id', clubId).maybeSingle();
+  const [{ data: club }, { data: sub }] = await Promise.all([
+    admin.from('clubs').select('owner_id').eq('id', clubId).maybeSingle(),
+    admin.from('fixture_submissions').select('id').eq('fixture_id', fixtureId).eq('club_id', clubId).maybeSingle(),
+  ]);
   const controller = getClubControllerType({ owner_id: club?.owner_id ?? null });
-  const { data: sub } = await admin.from('fixture_submissions').select('id').eq('fixture_id', fixtureId).eq('club_id', clubId).maybeSingle();
   return { controller, submitted: !!sub, ownerId: club?.owner_id ?? null };
 }
 
@@ -43,8 +45,7 @@ export async function resolveFixture(admin: Admin, fixtureId: string): Promise<s
   if (fx.lifecycle === LC.SIMULATING || fx.lifecycle === LC.HIDDEN) return fx.lifecycle;
 
   const now = Date.now();
-  let home = await sideState(admin, fx.id, fx.home_club_id);
-  let away = await sideState(admin, fx.id, fx.away_club_id);
+  let [home, away] = await Promise.all([sideState(admin, fx.id, fx.home_club_id), sideState(admin, fx.id, fx.away_club_id)]);
 
   // Бот-submissions создаём сразу
   const pre = matchReadiness(home, away, now, fx.ready_deadline_at ? Date.parse(fx.ready_deadline_at) : null);
@@ -77,8 +78,7 @@ export async function resolveFixture(admin: Admin, fixtureId: string): Promise<s
   }
 
   // Пересчитать готовность
-  home = await sideState(admin, fx.id, fx.home_club_id);
-  away = await sideState(admin, fx.id, fx.away_club_id);
+  [home, away] = await Promise.all([sideState(admin, fx.id, fx.home_club_id), sideState(admin, fx.id, fx.away_club_id)]);
   const rd = matchReadiness(home, away, now, deadlineMs);
   if (!rd.ready) return fx.lifecycle;
 

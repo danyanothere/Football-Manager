@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 import { ClubBadge } from '@/components/ui';
 import PlayerAvatar from '@/components/PlayerAvatar';
 import { sendChallenge } from '../../challenges/actions';
@@ -14,7 +15,7 @@ export default async function ClubProfile({ params, searchParams }: { params: Pr
   const { id } = await params;
   const { sent } = await searchParams;
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login');
 
   const { data: club } = await supabase.from('clubs').select('*').eq('id', id).maybeSingle();

@@ -76,11 +76,11 @@ type PlayerRow = {
 
 // Собрать команду для движка ИЗ SUBMISSION-снимка (а не из живого состава).
 export async function buildTeamFromSubmission(admin: Admin, clubId: string, snap: Snapshot): Promise<EngineTeam> {
-  const { data: club } = await admin.from('clubs').select('name').eq('id', clubId).single();
   const ids = [...snap.starters.map((s) => s.player_id), ...snap.bench];
-  const { data: players } = ids.length
-    ? await admin.from('players').select('*').in('id', ids)
-    : { data: [] };
+  const [{ data: club }, { data: players }] = await Promise.all([
+    admin.from('clubs').select('name').eq('id', clubId).single(),
+    ids.length ? admin.from('players').select('*').in('id', ids) : Promise.resolve({ data: [] }),
+  ]);
   const byId = new Map((players ?? []).map((p) => [p.id, p as unknown as PlayerRow]));
 
   const toEngine = (id: string, slot: string | null, isStarter: boolean): EnginePlayer | null => {

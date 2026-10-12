@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 import { playFriendly, startSeason, submitLineup } from './actions';
 import { PageHeader, ClubBadge } from '@/components/ui';
 import AutoRefresh from '@/components/AutoRefresh';
@@ -61,7 +62,7 @@ async function teamMeta(supabase: Awaited<ReturnType<typeof createClient>>, club
 
 export default async function MatchLobby() {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login');
   const { data: club } = await supabase.from('clubs').select('*').eq('owner_id', user.id).maybeSingle();
   if (!club) redirect('/dashboard');

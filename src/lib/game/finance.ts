@@ -1,4 +1,5 @@
 import 'server-only';
+import type { User } from '@supabase/supabase-js';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { TxType } from './economy';
 
@@ -35,9 +36,9 @@ export async function applyTransaction(
 
 // Проверка прав администратора (server-side).
 import { createClient } from '@/lib/supabase/server';
-export async function getAdminUser() {
+export async function getAdminUser(known?: User | null) {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = known !== undefined ? known : (await supabase.auth.getUser()).data.user;
   if (!user) return null;
   const admins = (process.env.ADMIN_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (user.email && admins.includes(user.email.toLowerCase())) return user;

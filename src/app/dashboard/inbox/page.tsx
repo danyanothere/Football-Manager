@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 import { PageHeader } from '@/components/ui';
 import { openNotification, markAllRead } from './actions';
 import { Swords, CheckCircle2, Play, Trophy, HeartPulse, Activity, Dumbbell, Wallet, Bell, type LucideIcon } from 'lucide-react';
@@ -20,7 +21,7 @@ function ago(iso: string): string {
 
 export default async function InboxPage() {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login');
 
   const { data: rows } = await supabase.from('notifications')

@@ -1,13 +1,14 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 import { overall, type Player } from '@/lib/game/types';
 import { ClubBadge, MoneyValue, type BadgeShape, type BadgeStyle } from '@/components/ui';
 import { ArrowRight } from 'lucide-react';
 
 export default async function WelcomePage() {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login');
   const { data: club } = await supabase.from('clubs').select('*').eq('owner_id', user.id).maybeSingle();
   if (!club) redirect('/dashboard');

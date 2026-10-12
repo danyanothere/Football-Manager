@@ -1,24 +1,22 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { getAdminUser } from '@/lib/game/finance';
+import { getCurrentUser } from '@/lib/auth';
 import Sidebar from '@/components/Sidebar';
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login');
+  const supabase = await createClient();
 
-  const { data: club } = await supabase
-    .from('clubs')
-    .select('*')
-    .eq('owner_id', user.id)
-    .maybeSingle();
-
-  const isAdmin = !!(await getAdminUser());
-
-  const { count: unreadCount } = await supabase
-    .from('notifications').select('id', { count: 'exact', head: true })
-    .eq('user_id', user.id).is('read_at', null);
+  // Три независимых запроса — параллельно (раньше шли последовательно).
+  const [{ data: club }, admin, { count: unreadCount }] = await Promise.all([
+    supabase.from('clubs').select('*').eq('owner_id', user.id).maybeSingle(),
+    getAdminUser(user),
+    supabase.from('notifications').select('id', { count: 'exact', head: true })
+      .eq('user_id', user.id).is('read_at', null),
+  ]);
+  const isAdmin = !!admin;
 
   return (
     <div className="flex min-h-screen">

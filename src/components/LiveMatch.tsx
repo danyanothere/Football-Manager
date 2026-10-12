@@ -30,10 +30,9 @@ const fitColor = (f: number) => f >= 75 ? 'var(--accent)' : f >= 55 ? 'var(--tex
 const surname = (n: string) => n.trim().split(/\s+/).slice(-1)[0] || n;
 
 export default function LiveMatch({
-  fixtureId, homeClubId, mySide, hvh, home, away, initial, advanceAction, commandAction, finalizeAction, controlAction,
+  fixtureId, homeClubId, mySide, hvh, home, away, initial, commandAction, finalizeAction, controlAction,
 }: {
   fixtureId: string; homeClubId: string; mySide: 'home' | 'away'; hvh: boolean; home: TeamMeta; away: TeamMeta; initial: Snapshot;
-  advanceAction: (fixtureId: string) => Promise<Snapshot | null>;
   commandAction: (fixtureId: string, outId: string, inId: string) => Promise<{ ok: boolean; error?: string }>;
   finalizeAction: (fixtureId: string) => Promise<{ ok: boolean }>;
   controlAction: (fixtureId: string, rate?: number, paused?: boolean) => Promise<{ ok: boolean }>;
@@ -53,10 +52,17 @@ export default function LiveMatch({
   const busy = useRef(false);
   const done = snap.period === 'FULL' || snap.status === 'COMPLETED';
 
-  const pump = async () => {
+  // Опрос через Route Handler (fetch), а не Server Action: Server Actions
+  // выполняются по очереди, и опрос задерживал бы замены и паузу.
+  // На скрытой вкладке не опрашиваем — матч идёт по серверному времени и догонится.
+  const pump = async (force = false) => {
     if (busy.current) return;
+    if (!force && typeof document !== 'undefined' && document.hidden) return;
     busy.current = true;
-    try { const s = await advanceAction(fixtureId); if (s) setSnap(s); }
+    try {
+      const res = await fetch(`/api/match/${fixtureId}/live`, { method: 'POST', cache: 'no-store' });
+      if (res.ok) { const s = (await res.json()) as Snapshot | null; if (s) setSnap(s); }
+    } catch { /* сеть моргнула — следующий тик повторит */ }
     finally { busy.current = false; }
   };
 
@@ -65,8 +71,10 @@ export default function LiveMatch({
   useEffect(() => {
     if (done) return;
     const t = setInterval(() => { void pump(); }, 800);
-    void pump();
-    return () => clearInterval(t);
+    const first = setTimeout(() => { void pump(true); }, 0);
+    const onVisible = () => { if (!document.hidden) void pump(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(t); clearTimeout(first); document.removeEventListener('visibilitychange', onVisible); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fixtureId, done]);
 

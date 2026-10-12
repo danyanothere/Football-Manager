@@ -1,13 +1,14 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { overall, type Player } from '@/lib/game/types';
 import type { TeamMatchStats } from '@/lib/game/engine';
 import MatchViewer from '@/components/MatchViewer';
 import LiveMatch from '@/components/LiveMatch';
 import { createSession } from '@/lib/game/matchSession';
-import { liveAdvance, liveCommand, liveFinalize, liveControl } from '../../actions';
+import { liveCommand, liveFinalize, liveControl } from '../../actions';
 
 type ClubMeta = { name: string; short_name: string; primary_color: string; secondary_color: string };
 type RP = { name: string; x: number; y: number; position: string };
@@ -26,7 +27,7 @@ async function meta(supabase: Awaited<ReturnType<typeof createClient>>, clubId: 
 export default async function LivePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login');
 
   const { data: fixture } = await supabase
@@ -82,7 +83,7 @@ export default async function LivePage({ params }: { params: Promise<{ id: strin
         fixtureId={id} homeClubId={fixture.home_club_id} mySide={mySide} hvh={hvh}
         home={{ name: home.name, short: home.short_name, color: home.primary_color, textColor: home.secondary_color, ovr: hMeta.ovr }}
         away={{ name: away.name, short: away.short_name, color: away.primary_color, textColor: away.secondary_color, ovr: aMeta.ovr }}
-        initial={initial} advanceAction={liveAdvance} commandAction={liveCommand} finalizeAction={liveFinalize} controlAction={liveControl}
+        initial={initial} commandAction={liveCommand} finalizeAction={liveFinalize} controlAction={liveControl}
       />
     </div>
   );

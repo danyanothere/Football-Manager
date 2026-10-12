@@ -12,6 +12,7 @@ import { createSession, advanceSession, commandSub, finalizeSession, setLiveCont
 import { applyTransaction } from '@/lib/game/finance';
 import { SEASON_SPONSOR_REWARD } from '@/lib/game/economy';
 import { LC } from '@/lib/game/lifecycle';
+import { MATCHDAY_READY_WINDOW_HOURS } from '@/lib/game/config';
 
 async function requireClub() {
   const supabase = await createClient();
@@ -145,23 +146,33 @@ export async function subLive(formData: FormData): Promise<{ ok: boolean; error?
 }
 
 // Новый товарищеский матч против бота: создаём → READY → диспетчер (гейт).
+// Независимые шаги идут параллельно; готовность ставим сразу, без resolveFixture:
+// обе заявки создаются здесь же, перепроверять их (≈10 запросов) незачем.
 export async function playFriendly() {
   const { clubId } = await requireClub();
   const admin = createAdminClient();
 
-  let { data: bot } = await admin.from('clubs').select('id').eq('is_bot', true).limit(1).maybeSingle();
-  if (!bot) bot = { id: await createBotClub(admin) };
-  const seasonId = (await ensureSeason(admin)).id;
+  const [{ data: bot }, season] = await Promise.all([
+    admin.from('clubs').select('id').eq('is_bot', true).limit(1).maybeSingle(),
+    ensureSeason(admin),
+  ]);
+  const botId = bot?.id ?? await createBotClub(admin);
 
   const { data: fixture } = await admin.from('fixtures').insert({
-    season_id: seasonId, round: 0, kind: 'friendly',
-    home_club_id: clubId, away_club_id: bot.id,
+    season_id: season.id, round: 0, kind: 'friendly',
+    home_club_id: clubId, away_club_id: botId,
     scheduled_at: new Date().toISOString(), status: 'scheduled', lifecycle: LC.SCHEDULED,
-  }).select().single();
+  }).select('id').single();
 
-  await ensureAutoSubmission(admin, fixture!.id, clubId, false);   // текущий состав игрока
-  await ensureAutoSubmission(admin, fixture!.id, bot.id, true);
-  await resolveFixture(admin, fixture!.id); // → READY (не симулируем заранее)
+  await Promise.all([
+    ensureAutoSubmission(admin, fixture!.id, clubId, false), // текущий состав игрока
+    ensureAutoSubmission(admin, fixture!.id, botId, true),
+  ]);
+  // Тот же итог, что дал бы resolveFixture для матча человек–бот: READY + дедлайн.
+  await admin.from('fixtures').update({
+    lifecycle: LC.READY,
+    ready_deadline_at: new Date(Date.now() + MATCHDAY_READY_WINDOW_HOURS * 3_600_000).toISOString(),
+  }).eq('id', fixture!.id);
   revalidatePath('/dashboard/match');
   redirect(`/dashboard/match/${fixture!.id}`); // диспетчер → «Матч готов»
 }

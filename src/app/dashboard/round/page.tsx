@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 import { PageHeader, ClubBadge } from '@/components/ui';
 import { Trophy, AlertTriangle, ArrowRightLeft, Goal, ShieldAlert, Wallet, ChevronRight, Star } from 'lucide-react';
 import PlayerAvatar from '@/components/PlayerAvatar';
@@ -13,7 +14,7 @@ const money = (n: number) => `${n < 0 ? '−' : '+'}€${Math.abs(n).toLocaleStr
 
 export default async function RoundPage() {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login');
   const { data: club } = await supabase.from('clubs').select('*').eq('owner_id', user.id).maybeSingle();
   if (!club) redirect('/dashboard');

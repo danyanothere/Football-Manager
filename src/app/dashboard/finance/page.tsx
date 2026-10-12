@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 import { getAdminUser } from '@/lib/game/finance';
 import { PageHeader, StatStrip, MoneyValue, formatMoney } from '@/components/ui';
 import { ArrowDownRight, ArrowUpRight, Wallet, ShieldCheck } from 'lucide-react';
@@ -26,7 +27,7 @@ const CAT_LABEL: Record<string, string> = {
 export default async function FinancePage({ searchParams }: { searchParams: Promise<{ flow?: string; cat?: string }> }) {
   const { flow = 'all', cat = 'all' } = await searchParams;
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login');
   const { data: club } = await supabase.from('clubs').select('*').eq('owner_id', user.id).maybeSingle();
   if (!club) redirect('/dashboard');

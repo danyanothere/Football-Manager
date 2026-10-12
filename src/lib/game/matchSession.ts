@@ -45,8 +45,10 @@ export async function createSession(admin: Admin, fixtureId: string): Promise<Li
   if (!hs || !as) return null;
   const seed = fx.seed ?? Math.floor(Math.random() * 2_000_000_000);
   if (fx.seed == null) await admin.from('fixtures').update({ seed }).eq('id', fixtureId);
-  const home = await buildTeamFromSubmission(admin, fx.home_club_id, hs);
-  const away = await buildTeamFromSubmission(admin, fx.away_club_id, as);
+  const [home, away] = await Promise.all([
+    buildTeamFromSubmission(admin, fx.home_club_id, hs),
+    buildTeamFromSubmission(admin, fx.away_club_id, as),
+  ]);
   const st = createMatchState(fixtureId, seed, home, away);
   await admin.from('match_sessions').upsert({
     fixture_id: fixtureId, status: 'LIVE', minute: 0, period: 'FIRST', engine_state: st, engine_version: 1,

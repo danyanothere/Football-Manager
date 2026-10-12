@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { ClubBadge } from '@/components/ui';
 import PlayerAvatar from '@/components/PlayerAvatar';
@@ -24,7 +25,7 @@ const EVENT_META: Record<string, { Icon: LucideIcon; color: string; fill?: boole
 export default async function ReportPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login');
 
   const { data: fx } = await supabase

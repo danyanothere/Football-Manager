@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth';
 import { overall, type Player } from '@/lib/game/types';
 import SquadTable from '@/components/SquadTable';
 import ClubIdentityBuilder from '@/components/ClubIdentityBuilder';
@@ -13,7 +14,7 @@ export default async function Dashboard({
 }) {
   const { error } = await searchParams;
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect('/login');
 
   const { data: club } = await supabase
