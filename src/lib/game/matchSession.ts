@@ -113,12 +113,19 @@ export async function setLiveControl(admin: Admin, fixtureId: string, opts: { ra
 }
 
 // Cron: доиграть/финализировать зависшие сессии (FULL или брошенные людьми).
-export async function sweepLiveSessions(admin: Admin, staleSec = 120) {
+export async function sweepLiveSessions(admin: Admin, staleSec = 120, abandonedPauseSec = 1800) {
   const { data: rows } = await admin.from('match_sessions').select('fixture_id, engine_state, last_advanced_at').eq('status', 'LIVE');
   for (const r of rows ?? []) {
     const st = r.engine_state as MatchEngineState;
-    const stale = (Date.now() - Date.parse(r.last_advanced_at)) / 1000 > staleSec;
+    const idleSec = (Date.now() - Date.parse(r.last_advanced_at)) / 1000;
+    const stale = idleSec > staleSec;
     if (st.period === 'FULL') { await finalizeSession(admin, r.fixture_id); continue; }
+    if (st.paused) {
+      // На паузе last_advanced_at обновляет только открытая страница матча.
+      // Здесь его не трогаем, иначе брошенный на паузе матч не закончится никогда.
+      if (idleSec > abandonedPauseSec) await finalizeSession(admin, r.fixture_id);
+      continue;
+    }
     if (stale) { await advanceSession(admin, r.fixture_id); } // догонит по времени; при FULL сам финализирует
   }
 }
